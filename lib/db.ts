@@ -90,6 +90,9 @@ function openDatabase(): DatabaseSync {
   db.exec("PRAGMA busy_timeout = 5000;");
   migrate(db);
   seedIfNeeded(db);
+  migrateMenuCategories(db);
+  dedupeStrawberryNutella(db);
+  ensureCatalogMenu(db);
   return db;
 }
 
@@ -190,8 +193,6 @@ function migrate(db: DatabaseSync) {
     db.exec("ALTER TABLE partners ADD COLUMN code TEXT");
   }
 
-  migrateMenuCategories(db);
-  dedupeStrawberryNutella(db);
 }
 
 const CATEGORY_RENAMES: Array<[string, string]> = [
@@ -226,6 +227,36 @@ function dedupeStrawberryNutella(db: DatabaseSync) {
     return;
   }
   db.prepare("DELETE FROM menu_items WHERE id = ?").run(choco.id);
+}
+
+function ensureCatalogMenu(db: DatabaseSync) {
+  const findByName = db.prepare("SELECT id FROM menu_items WHERE name = ?");
+  const insert = db.prepare(`
+    INSERT INTO menu_items
+      (id, name, category, unit_price, unit, vat_rate, available, sort_order, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+  `);
+  const updateSort = db.prepare("UPDATE menu_items SET sort_order = ?, category = ?, updated_at = ? WHERE id = ?");
+  const stamp = nowIso();
+
+  SEED_MENU.forEach((item, index) => {
+    const existing = findByName.get(item.name) as { id: string } | undefined;
+    if (!existing) {
+      insert.run(
+        randomId(),
+        item.name,
+        item.category,
+        item.unitPrice,
+        item.unit,
+        item.vatRate,
+        index + 1,
+        stamp,
+        stamp,
+      );
+      return;
+    }
+    updateSort.run(index + 1, item.category, stamp, existing.id);
+  });
 }
 
 function getSetting(db: DatabaseSync, key: string): string | null {

@@ -92,7 +92,13 @@ assert(
   `strawberry cakes: ${strawberryCakes}`,
 );
 assert(!menu.json.items.some((item) => item.name === "초코생딸기"), "duplicate 초코생딸기 should be gone");
-pass("seeded menu prices, cookie VAT rule, and simplified categories");
+assert(menu.json.items.length === 29, `expected 29 menu items, got ${menu.json.items.length}`);
+const oneHo = menu.json.items.filter((item) => item.category === "1호");
+assert(oneHo.length === 14, `expected 14 1호 cakes, got ${oneHo.length}`);
+assert(oneHo.find((item) => item.name === "딸기 생크림 1호")?.unitPrice === 32000, "strawberry 1호 price");
+assert(oneHo.find((item) => item.name === "돼지바 1호")?.unitPrice === 26000, "pig bar 1호 price");
+assert(oneHo.find((item) => item.name === "레드벨벳 1호")?.unitPrice === 24000, "red velvet 1호 price");
+pass("seeded menu prices, cookie VAT rule, simplified categories, and full 1호 lineup");
 
 const deliveryDate = tomorrowSeoul();
 const created = await request("/api/orders", {
