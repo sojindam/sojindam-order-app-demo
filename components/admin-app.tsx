@@ -729,6 +729,8 @@ function PartnerManager({
       onPartners(sortPartners([...partners.filter((item) => item.id !== created.partner.id), created.partner]));
       formEl.reset();
       await onReload();
+      setFormError("");
+      onError("");
       onNotice("거래처가 추가되었습니다");
       showToast("거래처가 추가되었습니다");
     } catch (err) {
@@ -742,7 +744,8 @@ function PartnerManager({
 
   async function changePin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
     try {
       await api("/api/admin/pin", {
         method: "POST",
@@ -751,7 +754,9 @@ function PartnerManager({
           newPin: String(form.get("newPin")),
         }),
       });
-      event.currentTarget.reset();
+      formEl.reset();
+      setFormError("");
+      onError("");
       onNotice("관리자 PIN을 변경했습니다.");
     } catch (err) {
       onError(err instanceof Error ? err.message : "PIN을 바꾸지 못했습니다.");
@@ -813,6 +818,8 @@ function PartnerManager({
                       });
                       onPartners(partners.map((item) => (item.id === updated.partner.id ? updated.partner : item)));
                       await onReload();
+                      setFormError("");
+                      onError("");
                     } catch (err) {
                       onError(err instanceof Error ? err.message : "상태를 바꾸지 못했습니다.");
                     }
@@ -861,6 +868,8 @@ function PartnerManager({
                         }
                         await onReload();
                         const message = result.message || (result.deleted ? "거래처를 삭제했습니다." : "거래처를 비활성 처리했습니다.");
+                        setFormError("");
+                        onError("");
                         onNotice(message);
                         showToast(message);
                       } catch (err) {
@@ -889,6 +898,8 @@ function PartnerManager({
                     });
                     onPartners(sortPartners(partners.map((item) => (item.id === updated.partner.id ? updated.partner : item))));
                     await onReload();
+                    setFormError("");
+                    onError("");
                   } catch (err) {
                     event.target.value = partner.name;
                     onError(err instanceof Error ? err.message : "이름을 바꾸지 못했습니다.");
@@ -911,6 +922,8 @@ function PartnerManager({
                     event.target.value = "";
                     onPartners(partners.map((item) => (item.id === updated.partner.id ? updated.partner : item)));
                     await onReload();
+                    setFormError("");
+                    onError("");
                     onNotice("발주 코드를 변경했습니다.");
                   } catch (err) {
                     onError(err instanceof Error ? err.message : "코드를 바꾸지 못했습니다.");
