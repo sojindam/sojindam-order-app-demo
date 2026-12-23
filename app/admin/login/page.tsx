@@ -59,9 +59,6 @@ export default function AdminLoginPage() {
         </button>
       </form>
       </div>
-      <p className="mt-4 text-sm text-[var(--color-cocoa)]">
-        데모 PIN은 <strong>0000</strong>이며, 설정에서 바로 바꿀 수 있습니다.
-      </p>
       <Link href="/" className="mt-6 inline-flex min-h-11 items-center justify-center text-sm font-semibold text-[var(--color-amber-dark)]">
         거래처 발주로 돌아가기
       </Link>
