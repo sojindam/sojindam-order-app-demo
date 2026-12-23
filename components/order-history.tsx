@@ -19,13 +19,11 @@ export function OrderHistory() {
   const [copiedId, setCopiedId] = useState("");
   const [pendingCancelId, setPendingCancelId] = useState("");
   const [cancelingId, setCancelingId] = useState("");
-  const [pendingDeleteId, setPendingDeleteId] = useState("");
-  const [deletingId, setDeletingId] = useState("");
   const confirmRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (pendingCancelId || pendingDeleteId) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [pendingCancelId, pendingDeleteId]);
+    if (pendingCancelId) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [pendingCancelId]);
 
   async function load() {
     try {
@@ -79,22 +77,6 @@ export function OrderHistory() {
       setError(err instanceof Error ? err.message : "취소하지 못했습니다.");
     } finally {
       setCancelingId("");
-    }
-  }
-
-  async function deleteCanceled(id: string) {
-    setDeletingId(id);
-    setError("");
-    try {
-      await api(`/api/orders/${id}?permanent=1`, { method: "DELETE", cache: "no-store" });
-      setOrders((current) => current.filter((order) => order.id !== id));
-      setPendingDeleteId("");
-      showToast("취소된 발주를 삭제했습니다.");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "삭제하지 못했습니다.");
-    } finally {
-      setDeletingId("");
     }
   }
 
@@ -208,16 +190,6 @@ export function OrderHistory() {
                     발주 취소
                   </button>
                 ) : null}
-                {order.status === "취소" ? (
-                  <button
-                    type="button"
-                    disabled={deletingId === order.id}
-                    onClick={() => setPendingDeleteId(order.id)}
-                    className="min-h-11 rounded-2xl border border-[var(--color-strawberry)] px-3 text-sm font-semibold text-[var(--color-strawberry)] disabled:opacity-60"
-                  >
-                    삭제
-                  </button>
-                ) : null}
               </div>
               {pendingCancelId === order.id && (order.status === "접수됨" || order.status === "확인완료") ? (
                 <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
@@ -238,29 +210,6 @@ export function OrderHistory() {
                       className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
                     >
                       {cancelingId === order.id ? "취소 중..." : "취소 확정"}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {pendingDeleteId === order.id && order.status === "취소" ? (
-                <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
-                  <p className="text-sm font-semibold">취소된 발주를 완전히 삭제할까요?</p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      disabled={deletingId === order.id}
-                      onClick={() => setPendingDeleteId("")}
-                      className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold disabled:opacity-60"
-                    >
-                      닫기
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === order.id}
-                      onClick={() => deleteCanceled(order.id)}
-                      className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
-                    >
-                      {deletingId === order.id ? "삭제 중..." : "삭제 확정"}
                     </button>
                   </div>
                 </div>
