@@ -19,11 +19,13 @@ export function OrderHistory() {
   const [copiedId, setCopiedId] = useState("");
   const [pendingCancelId, setPendingCancelId] = useState("");
   const [cancelingId, setCancelingId] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState("");
+  const [deletingId, setDeletingId] = useState("");
   const confirmRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (pendingCancelId) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [pendingCancelId]);
+    if (pendingCancelId || pendingDeleteId) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [pendingCancelId, pendingDeleteId]);
 
   async function load() {
     try {
@@ -80,6 +82,22 @@ export function OrderHistory() {
     }
   }
 
+  async function deleteCanceled(id: string) {
+    setDeletingId(id);
+    setError("");
+    try {
+      await api(`/api/orders/${id}?permanent=1`, { method: "DELETE", cache: "no-store" });
+      setOrders((current) => current.filter((order) => order.id !== id));
+      setPendingDeleteId("");
+      showToast("취소된 발주를 삭제했습니다.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "삭제하지 못했습니다.");
+    } finally {
+      setDeletingId("");
+    }
+  }
+
   async function copyKakao(order: OrderRecord) {
     await navigator.clipboard.writeText(formatKakaoOrder(order));
     setCopiedId(order.id);
@@ -131,7 +149,39 @@ export function OrderHistory() {
                   {order.status}
                 </span>
               </div>
-              <p className="mt-2 text-sm tabular">합계 {formatKRW(order.grandTotal)}</p>
+              <ul className="mt-3 divide-y divide-[var(--color-line)] border-y border-[var(--color-line)]">
+                {order.items.map((item) => (
+                  <li key={`${order.id}-${item.menuItemId}`} className="flex items-start justify-between gap-3 py-2 text-sm">
+                    <div>
+                      <p className="font-medium">{item.name}</p>
+                      <p className="text-xs text-[var(--color-muted)]">
+                        {item.category} · {item.quantity}
+                        {item.unit}
+                      </p>
+                    </div>
+                    <p className="tabular text-[var(--color-cocoa)]">{formatKRW(item.lineTotal)}</p>
+                  </li>
+                ))}
+              </ul>
+              {order.note ? (
+                <p className="mt-2 rounded-2xl bg-[var(--color-highlight)] px-3 py-2 text-sm text-[var(--color-cocoa)]">
+                  요청사항: {order.note}
+                </p>
+              ) : null}
+              <dl className="mt-3 space-y-1 text-sm">
+                <div className="flex justify-between text-[var(--color-cocoa)]">
+                  <dt>공급가액</dt>
+                  <dd className="tabular">{formatKRW(order.supplyAmount)}</dd>
+                </div>
+                <div className="flex justify-between text-[var(--color-cocoa)]">
+                  <dt>부가세</dt>
+                  <dd className="tabular">{formatKRW(order.vatAmount)}</dd>
+                </div>
+                <div className="flex justify-between font-bold">
+                  <dt>합계</dt>
+                  <dd className="tabular">{formatKRW(order.grandTotal)}</dd>
+                </div>
+              </dl>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -141,25 +191,35 @@ export function OrderHistory() {
                   {copiedId === order.id ? "복사됨" : "카톡 문구 복사"}
                 </button>
                 {order.status === "접수됨" ? (
-                  <>
-                    <Link
-                      href={`/order?edit=${order.id}`}
-                      className="inline-flex min-h-11 items-center rounded-2xl border border-[var(--color-line)] bg-white px-3 text-sm font-medium"
-                    >
-                      수정
-                    </Link>
-                    <button
-                      type="button"
-                      disabled={cancelingId === order.id}
-                      onClick={() => setPendingCancelId(order.id)}
-                      className="min-h-11 rounded-2xl px-3 text-sm font-medium text-[var(--color-strawberry)] disabled:opacity-60"
-                    >
-                      취소
-                    </button>
-                  </>
+                  <Link
+                    href={`/order?edit=${order.id}`}
+                    className="inline-flex min-h-11 items-center rounded-2xl border border-[var(--color-line)] bg-white px-3 text-sm font-medium"
+                  >
+                    수정
+                  </Link>
+                ) : null}
+                {order.status === "접수됨" || order.status === "확인완료" ? (
+                  <button
+                    type="button"
+                    disabled={cancelingId === order.id}
+                    onClick={() => setPendingCancelId(order.id)}
+                    className="min-h-11 rounded-2xl border border-[var(--color-strawberry)] px-3 text-sm font-semibold text-[var(--color-strawberry)] disabled:opacity-60"
+                  >
+                    발주 취소
+                  </button>
+                ) : null}
+                {order.status === "취소" ? (
+                  <button
+                    type="button"
+                    disabled={deletingId === order.id}
+                    onClick={() => setPendingDeleteId(order.id)}
+                    className="min-h-11 rounded-2xl border border-[var(--color-strawberry)] px-3 text-sm font-semibold text-[var(--color-strawberry)] disabled:opacity-60"
+                  >
+                    삭제
+                  </button>
                 ) : null}
               </div>
-              {pendingCancelId === order.id && order.status === "접수됨" ? (
+              {pendingCancelId === order.id && (order.status === "접수됨" || order.status === "확인완료") ? (
                 <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
                   <p className="text-sm font-semibold">이 발주를 취소할까요?</p>
                   <div className="mt-3 flex gap-2">
@@ -178,6 +238,29 @@ export function OrderHistory() {
                       className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
                     >
                       {cancelingId === order.id ? "취소 중..." : "취소 확정"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {pendingDeleteId === order.id && order.status === "취소" ? (
+                <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
+                  <p className="text-sm font-semibold">취소된 발주를 완전히 삭제할까요?</p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingId === order.id}
+                      onClick={() => setPendingDeleteId("")}
+                      className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold disabled:opacity-60"
+                    >
+                      닫기
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === order.id}
+                      onClick={() => deleteCanceled(order.id)}
+                      className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
+                    >
+                      {deletingId === order.id ? "삭제 중..." : "삭제 확정"}
                     </button>
                   </div>
                 </div>

@@ -1,4 +1,4 @@
-import { getOrder, updateOrderStatus } from "@/lib/db";
+import { deleteCanceledOrder, getOrder, updateOrderStatus } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { requireAdminSession } from "@/lib/session";
@@ -21,4 +21,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     await notifyOrderEvent("order_canceled", updated);
   }
   return jsonOk({ ok: true, order: updated });
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!assertSameOrigin(request)) return jsonError("허용되지 않은 요청입니다.", 403);
+  const admin = await requireAdminSession();
+  if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
+
+  const { id } = await context.params;
+  const result = await deleteCanceledOrder(id);
+  if (result === "missing") return jsonError("발주를 찾을 수 없습니다.", 404);
+  if (result === "not_canceled") return jsonError("취소된 발주만 삭제할 수 있습니다.", 409);
+  return jsonOk({ ok: true, deletedId: id });
 }

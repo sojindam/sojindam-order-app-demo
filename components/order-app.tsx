@@ -46,6 +46,8 @@ export function OrderApp() {
   const [loading, setLoading] = useState(true);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [receipt, setReceipt] = useState<OrderRecord | null>(null);
+  const [confirmReceiptCancel, setConfirmReceiptCancel] = useState(false);
+  const [cancelingReceipt, setCancelingReceipt] = useState(false);
   const [copied, setCopied] = useState(false);
   const [cutoff, setCutoff] = useState(DEFAULT_ORDER_CUTOFF);
 
@@ -236,7 +238,10 @@ export function OrderApp() {
   if (receipt) {
     return (
       <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-6 pb-28">
-        <p className="text-sm font-semibold text-[var(--color-amber-dark)]">발주가 접수되었습니다</p>
+        <p className="text-sm font-semibold text-[var(--color-amber-dark)]">
+          {receipt.status === "취소" ? "발주가 취소되었습니다" : "발주가 접수되었습니다"}
+        </p>
+        {error ? <p className="mt-2 text-sm text-[var(--color-strawberry)]">{error}</p> : null}
         <h1 className="mt-1 text-2xl font-bold">발주 확인서</h1>
         <section className="card-surface mt-4 p-5">
           <p className="text-sm text-[var(--color-cocoa)]">{receipt.partnerName}</p>
@@ -269,6 +274,55 @@ export function OrderApp() {
         >
           {copied ? "복사했습니다" : "카톡 발주 문구 복사"}
         </button>
+        {receipt.status === "취소" ? (
+          <p className="mt-4 text-sm font-semibold text-[var(--color-strawberry)]">이 발주는 취소되었습니다.</p>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmReceiptCancel(true)}
+            className="mt-4 min-h-12 w-full rounded-2xl border border-[var(--color-strawberry)] text-sm font-semibold text-[var(--color-strawberry)]"
+          >
+            발주 취소
+          </button>
+        )}
+        {confirmReceiptCancel && receipt.status !== "취소" ? (
+          <div className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
+            <p className="text-sm font-semibold">이 발주를 취소할까요?</p>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                disabled={cancelingReceipt}
+                onClick={() => setConfirmReceiptCancel(false)}
+                className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold disabled:opacity-60"
+              >
+                닫기
+              </button>
+              <button
+                type="button"
+                disabled={cancelingReceipt}
+                onClick={async () => {
+                  setCancelingReceipt(true);
+                  try {
+                    const result = await api<{ order: OrderRecord }>(`/api/orders/${receipt.id}`, {
+                      method: "DELETE",
+                      cache: "no-store",
+                    });
+                    setReceipt(result.order);
+                    setConfirmReceiptCancel(false);
+                    showToast("발주를 취소했습니다.");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "취소하지 못했습니다.");
+                  } finally {
+                    setCancelingReceipt(false);
+                  }
+                }}
+                className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {cancelingReceipt ? "취소 중..." : "취소 확정"}
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="mt-3 grid grid-cols-2 gap-3">
           <button
             type="button"

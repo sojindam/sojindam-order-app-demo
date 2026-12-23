@@ -176,12 +176,14 @@ assert(settlement.response.ok, "settlement failed");
 const row = settlement.json.settlement.rows.find((item) => item.partnerName === "샘플 카페 A");
 assert(row, "settlement row missing");
 assert(row.vatAmount >= 8700, "settlement VAT");
+assert(Array.isArray(row.items) && row.items.some((item) => item.name === "딸기 생크림" && item.quantity >= 1), "settlement row items missing");
+assert(settlement.json.settlement.itemTotals.some((item) => item.name === "쿠키"), "settlement item totals missing");
 pass("monthly settlement");
 
 const csv = await request(`/api/admin/settlement/csv?month=${month}`, { cookie: adminCookie });
 assert(csv.response.ok, "csv failed");
 assert(csv.buffer.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), "CSV must start with UTF-8 BOM");
-assert(csv.text.includes("거래처") && csv.text.includes("쿠키"), "CSV Korean headers");
+assert(csv.text.includes("거래처") && csv.text.includes("쿠키") && csv.text.includes("품목 내역"), "CSV Korean headers");
 assert(csv.response.headers.get("content-type")?.includes("text/csv"), "CSV content type");
 pass("UTF-8 BOM CSV export");
 
@@ -331,5 +333,59 @@ assert(
   "admin cancel should publish an order_canceled notification",
 );
 pass("admin cancel updates status, drops production totals, and records a cancel notification");
+
+const liveOrder = await request("/api/orders", {
+  method: "POST",
+  cookie: partnerCookie,
+  body: {
+    deliveryDate: "2099-01-06",
+    items: [{ menuItemId: cookieItem.id, quantity: 1 }],
+  },
+});
+assert(liveOrder.response.ok, `live order for delete guard failed: ${liveOrder.text}`);
+const rejectLiveDelete = await request(`/api/admin/orders/${liveOrder.json.order.id}`, {
+  method: "DELETE",
+  cookie: adminCookie,
+});
+assert(rejectLiveDelete.response.status === 409, "non-canceled admin delete should 409");
+assert(String(rejectLiveDelete.json?.message || "").includes("취소된 발주만"), `delete guard message: ${rejectLiveDelete.text}`);
+const partnerCancelReceived = await request(`/api/orders/${liveOrder.json.order.id}`, {
+  method: "DELETE",
+  cookie: partnerCookie,
+});
+assert(partnerCancelReceived.response.ok && partnerCancelReceived.json.order.status === "취소", "partner should cancel 접수됨 order");
+const adminDeleted = await request(`/api/admin/orders/${liveOrder.json.order.id}`, {
+  method: "DELETE",
+  cookie: adminCookie,
+});
+assert(adminDeleted.response.ok && adminDeleted.json.deletedId === liveOrder.json.order.id, `admin permanent delete failed: ${adminDeleted.text}`);
+pass("non-canceled delete is rejected and canceled orders can be permanently deleted");
+
+const confirmedCancel = await request("/api/orders", {
+  method: "POST",
+  cookie: partnerCookie,
+  body: {
+    deliveryDate: "2099-01-07",
+    items: [{ menuItemId: cookieItem.id, quantity: 1 }],
+  },
+});
+assert(confirmedCancel.response.ok, `confirmed cancel target failed: ${confirmedCancel.text}`);
+const markConfirmed = await request(`/api/admin/orders/${confirmedCancel.json.order.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { status: "확인완료" },
+});
+assert(markConfirmed.response.ok, "could not confirm cancel target");
+const partnerCanceled = await request(`/api/orders/${confirmedCancel.json.order.id}`, {
+  method: "DELETE",
+  cookie: partnerCookie,
+});
+assert(partnerCanceled.response.ok && partnerCanceled.json.order.status === "취소", `partner cancel after 확인완료 failed: ${partnerCanceled.text}`);
+const partnerDeleted = await request(`/api/orders/${confirmedCancel.json.order.id}?permanent=1`, {
+  method: "DELETE",
+  cookie: partnerCookie,
+});
+assert(partnerDeleted.response.ok && partnerDeleted.json.deletedId === confirmedCancel.json.order.id, `partner permanent delete failed: ${partnerDeleted.text}`);
+pass("partner can cancel a confirmed order and permanently delete only the canceled order");
 
 console.log(`\n${results.length} checks passed`);

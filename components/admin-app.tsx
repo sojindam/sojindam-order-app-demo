@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AdminAlerts } from "@/components/admin-alerts";
 import { AdminNotificationSettings } from "@/components/admin-notification-settings";
 import { CakeThumb } from "@/components/cake-thumb";
@@ -9,7 +9,7 @@ import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, seoulNowParts, tomorrowSeoul } from "@/lib/format";
 import { MENU_CATEGORIES } from "@/lib/seed";
-import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord } from "@/lib/types";
+import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord, SettlementItemRow } from "@/lib/types";
 
 type Tab = "live" | "today" | "settle" | "manage";
 type ManageTab = "menu" | "partners" | "alerts";
@@ -100,6 +100,17 @@ export function AdminApp() {
     }
   }
 
+  async function deleteCanceledOrder(orderId: string) {
+    setError("");
+    try {
+      await api(`/api/admin/orders/${orderId}`, { method: "DELETE", cache: "no-store" });
+      await Promise.all([loadDaily(), loadToday(), loadSettle()]);
+      showToast("취소된 발주를 삭제했습니다.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "삭제하지 못했습니다.");
+    }
+  }
+
   async function downloadCsv() {
     const response = await fetch(`/api/admin/settlement/csv?month=${month}`, { credentials: "include" });
     if (response.status === 401) {
@@ -181,7 +192,7 @@ export function AdminApp() {
           ) : (
             <div className="space-y-3">
               {summary.orders.map((order) => (
-                <OrderCard key={order.id} order={order} onChangeStatus={changeStatus} />
+                <OrderCard key={order.id} order={order} onChangeStatus={changeStatus} onDelete={deleteCanceledOrder} />
               ))}
             </div>
           )}
@@ -264,6 +275,9 @@ export function AdminApp() {
           </div>
           {settlement ? (
             <>
+              {settlement.totals.orderCount === 0 ? (
+                <p className="card-surface p-4 text-sm text-[var(--color-cocoa)]">이 달에 정산할 발주가 없습니다.</p>
+              ) : null}
               <div className="space-y-3 md:hidden">
                 {settlement.rows.map((row) => (
                   <article key={row.partnerId} className="card-surface bg-white p-4">
@@ -276,6 +290,7 @@ export function AdminApp() {
                       <div className="flex justify-between"><dt>부가세</dt><dd className="tabular">{formatKRW(row.vatAmount)}</dd></div>
                       <div className="flex justify-between font-bold"><dt>합계</dt><dd className="tabular">{formatKRW(row.grandTotal)}</dd></div>
                     </dl>
+                    <SettlementItemList items={row.items} />
                   </article>
                 ))}
                 <article className="card-surface p-4">
@@ -303,15 +318,22 @@ export function AdminApp() {
                   </thead>
                   <tbody>
                     {settlement.rows.map((row) => (
-                      <tr key={row.partnerId} className="border-t border-[var(--color-line)]">
-                        <td className="px-3 py-3">{row.partnerName}</td>
-                        <td className="px-3 py-3 tabular">{row.orderCount}</td>
-                        <td className="px-3 py-3 tabular">{row.cakePans}판</td>
-                        <td className="px-3 py-3 tabular">{row.cookieCount}개</td>
-                        <td className="px-3 py-3 tabular">{formatKRW(row.supplyAmount)}</td>
-                        <td className="px-3 py-3 tabular">{formatKRW(row.vatAmount)}</td>
-                        <td className="px-3 py-3 tabular">{formatKRW(row.grandTotal)}</td>
-                      </tr>
+                      <Fragment key={row.partnerId}>
+                        <tr className="border-t border-[var(--color-line)]">
+                          <td className="px-3 py-3">{row.partnerName}</td>
+                          <td className="px-3 py-3 tabular">{row.orderCount}</td>
+                          <td className="px-3 py-3 tabular">{row.cakePans}판</td>
+                          <td className="px-3 py-3 tabular">{row.cookieCount}개</td>
+                          <td className="px-3 py-3 tabular">{formatKRW(row.supplyAmount)}</td>
+                          <td className="px-3 py-3 tabular">{formatKRW(row.vatAmount)}</td>
+                          <td className="px-3 py-3 tabular">{formatKRW(row.grandTotal)}</td>
+                        </tr>
+                        <tr className="border-t border-[var(--color-line)] bg-[var(--color-cream)]">
+                          <td colSpan={7} className="px-3 py-3">
+                            <SettlementItemList items={row.items} />
+                          </td>
+                        </tr>
+                      </Fragment>
                     ))}
                     <tr className="border-t border-[var(--color-line)] font-bold">
                       <td className="px-3 py-3">합계</td>
@@ -325,6 +347,14 @@ export function AdminApp() {
                   </tbody>
                 </table>
               </div>
+              <article className="card-surface p-4">
+                <h3 className="font-semibold">월별 품목별 합계</h3>
+                {settlement.itemTotals.length === 0 ? (
+                  <p className="mt-3 text-sm text-[var(--color-cocoa)]">이 달에 집계할 품목이 없습니다.</p>
+                ) : (
+                  <SettlementItemList items={settlement.itemTotals} />
+                )}
+              </article>
             </>
           ) : (
             <div className="skeleton h-40 rounded-[18px]" />
@@ -423,13 +453,17 @@ function DatePicker({ date, onChange }: { date: string; onChange: (value: string
 function OrderCard({
   order,
   onChangeStatus,
+  onDelete,
 }: {
   order: OrderRecord;
   onChangeStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  onDelete: (orderId: string) => Promise<void>;
 }) {
   const next = NEXT_STATUS[order.status];
   const [confirming, setConfirming] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const confirmRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -496,7 +530,15 @@ function OrderCard({
           >
             발주 취소
           </button>
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(true)}
+            className="min-h-11 rounded-2xl border border-[var(--color-strawberry)] px-4 text-sm font-semibold text-[var(--color-strawberry)]"
+          >
+            삭제
+          </button>
+        )}
       </div>
       {confirming && !canceled ? (
         <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
@@ -529,7 +571,63 @@ function OrderCard({
           </div>
         </div>
       ) : null}
+      {confirmingDelete && canceled ? (
+        <div className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
+          <p className="text-sm font-semibold">취소된 발주를 완전히 삭제할까요?</p>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setConfirmingDelete(false)}
+              className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold disabled:opacity-60"
+            >
+              닫기
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={async () => {
+                setDeleting(true);
+                try {
+                  await onDelete(order.id);
+                  setConfirmingDelete(false);
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+              className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {deleting ? "삭제 중..." : "삭제 확정"}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </article>
+  );
+}
+
+function SettlementItemList({ items }: { items: SettlementItemRow[] }) {
+  if (items.length === 0) {
+    return <p className="mt-3 text-sm text-[var(--color-cocoa)]">품목 내역이 없습니다.</p>;
+  }
+  return (
+    <ul className="mt-3 divide-y divide-[var(--color-line)] border-t border-[var(--color-line)]">
+      {items.map((item) => (
+        <li key={item.menuItemId} className="flex items-start justify-between gap-3 py-2 text-sm">
+          <div>
+            <p className="font-medium">{item.name}</p>
+            <p className="text-xs text-[var(--color-muted)]">{item.category}</p>
+          </div>
+          <div className="text-right">
+            <p className="tabular font-semibold">
+              {item.quantity}
+              {item.unit}
+            </p>
+            <p className="tabular text-[var(--color-cocoa)]">{formatKRW(item.lineTotal)}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

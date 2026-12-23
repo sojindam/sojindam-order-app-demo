@@ -4,6 +4,22 @@ export function formatKRW(amount: number): string {
   return `${new Intl.NumberFormat("ko-KR").format(amount)}원`;
 }
 
+const ITEM_CATEGORY_ORDER = ["딸기", "일반", "1호", "쿠키"];
+
+export function sortOrderItems<T extends { category: string; name: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const categoryDelta =
+      (ITEM_CATEGORY_ORDER.indexOf(a.category) === -1 ? 99 : ITEM_CATEGORY_ORDER.indexOf(a.category)) -
+      (ITEM_CATEGORY_ORDER.indexOf(b.category) === -1 ? 99 : ITEM_CATEGORY_ORDER.indexOf(b.category));
+    if (categoryDelta !== 0) return categoryDelta;
+    return a.name.localeCompare(b.name, "ko");
+  });
+}
+
+export function formatOrderItemSummary(items: Array<{ name: string; quantity: number; unit: string }>): string {
+  return items.map((item) => `${item.name} ${item.quantity}${item.unit}`).join(" · ");
+}
+
 export function formatNumber(amount: number): string {
   return new Intl.NumberFormat("ko-KR").format(amount);
 }

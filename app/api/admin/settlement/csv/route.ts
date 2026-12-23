@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   const details = await listSettlementDetails(parsed.data);
 
   const lines = [
-    ["거래처", "발주건수", "케이크판수", "쿠키개수", "공급가액", "부가세", "합계"].join(","),
+    ["거래처", "발주건수", "케이크판수", "쿠키개수", "공급가액", "부가세", "합계", "품목 내역"].join(","),
     ...settlement.rows.map((row) =>
       [
         csvEscape(row.partnerName),
@@ -33,6 +33,7 @@ export async function GET(request: Request) {
         row.supplyAmount,
         row.vatAmount,
         row.grandTotal,
+        csvEscape(row.items.map((item) => `${item.name} ${item.quantity}${item.unit}`).join(" / ")),
       ].join(","),
     ),
     [
@@ -43,6 +44,7 @@ export async function GET(request: Request) {
       settlement.totals.supplyAmount,
       settlement.totals.vatAmount,
       settlement.totals.grandTotal,
+      csvEscape(settlement.itemTotals.map((item) => `${item.name} ${item.quantity}${item.unit}`).join(" / ")),
     ].join(","),
     "",
     ["납품일", "거래처", "품목", "수량", "단위", "단가", "공급가액", "부가세", "합계", "상태"].join(","),
