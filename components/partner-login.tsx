@@ -51,19 +51,20 @@ export function PartnerLogin() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 py-8 safe-bottom">
-      <div className="mb-7">
-        <div className="mb-4">
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10 safe-bottom">
+      <div className="card-surface px-5 py-7">
+      <div className="mb-6 text-center">
+        <div className="mb-4 flex justify-center">
           <CakeThumb category="딸기" name="딸기 생크림" />
         </div>
-        <p className="text-sm font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
-        <h1 className="mt-1 text-[28px] font-bold leading-tight">거래처 케이크 발주</h1>
+        <p className="text-[11px] font-semibold tracking-[0.22em] text-[var(--color-caramel)]">SOJINDAM</p>
+        <h1 className="mt-2 text-[28px] font-bold leading-tight">소진담 서산점</h1>
         <p className="mt-2 text-sm text-[var(--color-cocoa)]">
-          내일 납품분을 휴대폰에서 바로 넣고, 카톡 문구까지 한 번에 복사합니다.
+          거래처 케이크 발주 · 내일 납품분을 휴대폰에서 바로 넣습니다.
         </p>
       </div>
 
-      <form onSubmit={onSubmit} className="card-surface p-5">
+      <form onSubmit={onSubmit} className="text-left">
         <label className="block text-sm font-semibold" htmlFor="partner">
           거래처
         </label>
@@ -108,13 +109,14 @@ export function PartnerLogin() {
         <button
           type="submit"
           disabled={loading || code.length !== 4 || !partnerId}
-          className="pressable mt-5 min-h-12 w-full rounded-2xl bg-[var(--color-amber)] text-base font-semibold text-white disabled:bg-[#d7b08a] disabled:text-white"
+          className="pressable mt-5 min-h-12 w-full rounded-2xl bg-[var(--color-amber)] text-base font-semibold text-white disabled:bg-[var(--color-surface-2)] disabled:text-[var(--color-muted)]"
         >
           {loading ? "확인 중..." : "발주 시작"}
         </button>
       </form>
+      </div>
 
-      <div className="mt-5 rounded-[18px] border border-[var(--color-line)] bg-white/80 p-4 text-sm text-[var(--color-cocoa)]">
+      <div className="mt-5 rounded-[18px] border border-[var(--color-line)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-cocoa)]">
         <p className="font-semibold text-[var(--color-espresso)]">데모 계정</p>
         <p className="mt-1">샘플 카페 A · 1001</p>
         <p>샘플 카페 B · 1002</p>

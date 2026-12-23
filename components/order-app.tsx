@@ -296,7 +296,7 @@ export function OrderApp() {
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-lg pb-60">
-      <header className="sticky top-0 z-20 border-b border-[var(--color-line)] bg-[var(--color-cream)]/95 px-4 py-3 backdrop-blur safe-top">
+      <header className="sticky top-0 z-20 border-b border-[var(--color-line)] bg-[color-mix(in_srgb,var(--color-cream)_96%,transparent)] px-4 py-3 safe-top">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
@@ -325,7 +325,7 @@ export function OrderApp() {
               aria-selected={category === item.id}
               onClick={() => setCategory(item.id)}
               className={`min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold ${
-                category === item.id ? "bg-[var(--color-espresso)] text-white" : "bg-white text-[var(--color-cocoa)]"
+                category === item.id ? "bg-[var(--color-espresso)] text-white" : "bg-[var(--color-surface-2)] text-[var(--color-cocoa)]"
               }`}
             >
               {item.label}
@@ -421,7 +421,7 @@ export function OrderApp() {
         <button
           type="button"
           onClick={openCheckout}
-          className="pressable mx-auto flex min-h-14 w-full max-w-lg items-center justify-between rounded-[20px] bg-[var(--color-espresso)] px-4 text-white"
+          className="pressable float-shadow mx-auto flex min-h-14 w-full max-w-lg items-center justify-between rounded-[20px] bg-[var(--color-espresso)] px-4 text-white"
         >
           <span className="text-sm font-semibold">
             총 {totals.cakePans}판 / 쿠키 {totals.cookieCount}개
@@ -434,12 +434,12 @@ export function OrderApp() {
       </div>
 
       {checkoutOpen ? (
-        <div className="fixed inset-0 z-50 bg-[rgba(42,29,20,0.36)]" onClick={() => setCheckoutOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-[rgba(31,27,24,0.36)]" onClick={() => setCheckoutOpen(false)}>
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="checkout-title"
-            className="sheet-enter absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-[var(--color-line)] bg-[var(--color-paper)] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+            className="sheet-enter float-shadow absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-[var(--color-line)] bg-[var(--color-paper)] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-[var(--color-line)]" />
@@ -459,7 +459,7 @@ export function OrderApp() {
             />
             <p className="mt-1 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(deliveryDate)} 납품</p>
             {isPastCutoff(deliveryDate, new Date(), cutoff) ? (
-              <p className="mt-2 rounded-2xl bg-[#f8e4d4] px-3 py-2 text-sm text-[var(--color-amber-dark)]">
+              <p className="mt-2 rounded-2xl bg-[var(--color-highlight)] px-3 py-2 text-sm text-[var(--color-amber-dark)]">
                 전일 {cutoffLabel} 마감이 지났습니다. 테스트·긴급 발주는 계속 넣을 수 있습니다.
               </p>
             ) : (

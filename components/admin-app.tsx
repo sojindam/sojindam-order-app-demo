@@ -345,7 +345,7 @@ export function AdminApp() {
                 type="button"
                 onClick={() => setManageTab(id as ManageTab)}
                 className={`min-h-11 shrink-0 rounded-full px-4 text-sm font-semibold ${
-                  manageTab === id ? "bg-[var(--color-espresso)] text-white" : "bg-white"
+                  manageTab === id ? "bg-[var(--color-espresso)] text-white" : "bg-[var(--color-surface-2)]"
                 }`}
               >
                 {label}
@@ -376,7 +376,7 @@ export function AdminApp() {
         </section>
       ) : null}
 
-      <nav aria-label="사장님 메뉴" className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] bg-[var(--color-paper)]/95 backdrop-blur">
+      <nav aria-label="사장님 메뉴" className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] bg-[color-mix(in_srgb,var(--color-cream)_96%,transparent)]">
         <ul className="mx-auto grid max-w-5xl grid-cols-4 px-2 pt-1 safe-bottom">
           {[
             ["live", "실시간 주문"],
