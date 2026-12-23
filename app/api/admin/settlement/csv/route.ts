@@ -19,8 +19,8 @@ export async function GET(request: Request) {
   const parsed = monthSchema.safeParse(month);
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  const settlement = getMonthlySettlement(parsed.data);
-  const details = listSettlementDetails(parsed.data);
+  const settlement = await getMonthlySettlement(parsed.data);
+  const details = await listSettlementDetails(parsed.data);
 
   const lines = [
     ["거래처", "발주건수", "케이크판수", "쿠키개수", "공급가액", "부가세", "합계"].join(","),

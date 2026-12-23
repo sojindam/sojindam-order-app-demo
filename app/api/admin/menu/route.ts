@@ -6,7 +6,7 @@ import { firstZodError, menuCreateSchema } from "@/lib/validations";
 export async function GET() {
   const admin = await requireAdminSession();
   if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
-  return jsonOk({ ok: true, items: listMenu(true) });
+  return jsonOk({ ok: true, items: await listMenu(true) });
 }
 
 export async function POST(request: Request) {
@@ -17,6 +17,6 @@ export async function POST(request: Request) {
   const parsed = menuCreateSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  const item = createMenuItem(parsed.data);
+  const item = await createMenuItem(parsed.data);
   return jsonOk({ ok: true, item });
 }

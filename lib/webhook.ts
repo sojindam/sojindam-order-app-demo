@@ -99,7 +99,10 @@ export function signWebhookBody(body: string, secret: string) {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 }
 
-function eventEnabled(event: OrderNotifyEvent | "test", settings: ReturnType<typeof getNotificationSettings>) {
+function eventEnabled(
+  event: OrderNotifyEvent | "test",
+  settings: Awaited<ReturnType<typeof getNotificationSettings>>,
+) {
   if (event === "test") return true;
   if (event === "order_created") return settings.onCreated;
   if (event === "order_updated") return settings.onUpdated;
@@ -110,7 +113,7 @@ export async function deliverWebhook(
   payload: OrderNotifyPayload,
   options?: { force?: boolean },
 ): Promise<WebhookDeliveryLog | null> {
-  const settings = getNotificationSettings();
+  const settings = await getNotificationSettings();
   if (!settings.webhookUrl) return null;
   if (!options?.force && payload.event !== "test" && !eventEnabled(payload.event, settings)) {
     return null;
@@ -127,7 +130,7 @@ export async function deliverWebhook(
       "Content-Type": "application/json",
       "User-Agent": "Sojindam-Seosan-Order/1.0",
     };
-    const secret = getWebhookSecret();
+    const secret = await getWebhookSecret();
     if (secret) headers["X-Sojindam-Signature"] = signWebhookBody(body, secret);
 
     const controller = new AbortController();
@@ -150,7 +153,7 @@ export async function deliverWebhook(
     error = err instanceof Error ? err.message : "웹훅 전송에 실패했습니다.";
   }
 
-  return insertWebhookDelivery({
+  return await insertWebhookDelivery({
     event: payload.event,
     url: settings.webhookUrl,
     httpStatus: status,

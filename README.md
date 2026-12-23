@@ -1,6 +1,6 @@
 # 소진담 서산점 거래처 발주
 
-소진담 서산점 거래 카페가 케이크·쿠키를 발주하고, 사장님이 생산 집계와 월별 정산을 관리하는 모바일 우선 웹앱입니다. 외부 API 키 없이 SQLite에 저장됩니다.
+소진담 서산점 거래 카페가 케이크·쿠키를 발주하고, 사장님이 생산 집계와 월별 정산을 관리하는 모바일 우선 웹앱입니다. `DATABASE_URL`이 있으면 PostgreSQL에, 없으면 로컬 SQLite에 저장됩니다.
 
 ## 실행
 
@@ -53,4 +53,6 @@ npm start
 
 ## 데이터
 
-첫 실행 시 `data/sojindam.sqlite`에 메뉴, 데모 거래처, 관리자 PIN 해시가 생성됩니다. `data/`에 쓸 수 없으면 OS 임시 폴더의 `sojindam-data`를 사용합니다. 경로는 `SOJINDAM_DB_PATH`로 바꿀 수 있습니다.
+`DATABASE_URL`이 설정되면 Neon 같은 PostgreSQL에 연결합니다. 연결 문자열은 환경변수로만 넣고 저장소에 커밋하지 않습니다. 값이 없으면 첫 실행 시 `data/sojindam.sqlite`에 메뉴, 데모 거래처, 관리자 PIN 해시가 생성됩니다. `data/`에 쓸 수 없으면 OS 임시 폴더의 `sojindam-data`를 사용합니다. 경로는 `SOJINDAM_DB_PATH`로 바꿀 수 있습니다.
+
+로그인 세션과 요청 제한은 DB에 저장되어 서버가 재시작돼도 유지됩니다. `/api/health`는 현재 DB 종류만 `"db": "postgres"` 또는 `"sqlite"`로 알려 줍니다.

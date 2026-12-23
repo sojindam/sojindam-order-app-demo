@@ -12,7 +12,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
   const { id } = await context.params;
-  const partner = updatePartner(id, parsed.data);
+  const partner = await updatePartner(id, parsed.data);
   if (!partner) return jsonError("거래처를 찾을 수 없습니다.", 404);
   return jsonOk({ ok: true, partner });
 }

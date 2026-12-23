@@ -6,7 +6,7 @@ import { firstZodError, partnerCreateSchema } from "@/lib/validations";
 export async function GET() {
   const admin = await requireAdminSession();
   if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
-  return jsonOk({ ok: true, partners: listPartners() });
+  return jsonOk({ ok: true, partners: await listPartners() });
 }
 
 export async function POST(request: Request) {
@@ -17,6 +17,6 @@ export async function POST(request: Request) {
   const parsed = partnerCreateSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  const partner = createPartner(parsed.data.name, parsed.data.code);
+  const partner = await createPartner(parsed.data.name, parsed.data.code);
   return jsonOk({ ok: true, partner });
 }

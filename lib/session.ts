@@ -1,7 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { getPartner, getSessionSecret } from "@/lib/db";
-import { signSession, verifySession } from "@/lib/crypto";
+import { createDbSession, deleteDbSession, getPartner, readDbSession } from "@/lib/db";
 import type { SessionPayload, SessionRole } from "@/lib/types";
 
 export const SESSION_COOKIE = "sojindam_session";
@@ -12,15 +11,11 @@ export function cookieSecure() {
   return process.env.NODE_ENV === "production";
 }
 
-export function buildSessionCookie(role: SessionRole, partnerId?: string) {
-  const payload: SessionPayload = {
-    role,
-    partnerId,
-    exp: Date.now() + SESSION_TTL_MS,
-  };
+export async function buildSessionCookie(role: SessionRole, partnerId?: string) {
+  const created = await createDbSession(role, partnerId);
   return {
     name: SESSION_COOKIE,
-    value: signSession(payload, getSessionSecret()),
+    value: created.token,
     options: {
       httpOnly: true,
       sameSite: "lax" as const,
@@ -31,17 +26,23 @@ export function buildSessionCookie(role: SessionRole, partnerId?: string) {
   };
 }
 
+export async function clearSessionCookie() {
+  const store = await cookies();
+  const token = store.get(SESSION_COOKIE)?.value;
+  if (token) await deleteDbSession(token);
+}
+
 export async function readSession(): Promise<SessionPayload | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  return verifySession(token, getSessionSecret());
+  return readDbSession(token);
 }
 
 export async function requirePartnerSession() {
   const session = await readSession();
   if (!session || session.role !== "partner" || !session.partnerId) return null;
-  const partner = getPartner(session.partnerId);
+  const partner = await getPartner(session.partnerId);
   if (!partner || !partner.active) return null;
   return { session, partner };
 }

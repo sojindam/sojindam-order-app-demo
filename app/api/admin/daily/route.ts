@@ -13,5 +13,5 @@ export async function GET(request: Request) {
   const parsed = isoDateSchema.safeParse(date);
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  return jsonOk({ ok: true, summary: getDailySummary(parsed.data) });
+  return jsonOk({ ok: true, summary: await getDailySummary(parsed.data) });
 }

@@ -9,12 +9,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
 
   const { id } = await context.params;
-  const order = getOrder(id);
+  const order = await getOrder(id);
   if (!order) return jsonError("발주를 찾을 수 없습니다.", 404);
 
   const parsed = orderStatusSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  const updated = updateOrderStatus(id, parsed.data.status);
+  const updated = await updateOrderStatus(id, parsed.data.status);
   return jsonOk({ ok: true, order: updated });
 }

@@ -102,6 +102,10 @@ export function AdminApp() {
 
   async function downloadCsv() {
     const response = await fetch(`/api/admin/settlement/csv?month=${month}`, { credentials: "include" });
+    if (response.status === 401) {
+      router.replace("/admin/login");
+      return;
+    }
     if (!response.ok) {
       setError("CSV를 내려받지 못했습니다.");
       return;
