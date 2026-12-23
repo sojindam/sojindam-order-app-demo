@@ -63,10 +63,10 @@ export function buildOrderNotifyPayload(
   };
 }
 
-export function notifyOrderEvent(event: OrderNotifyEvent, order: OrderRecord): NotificationRecord | null {
+export async function notifyOrderEvent(event: OrderNotifyEvent, order: OrderRecord): Promise<NotificationRecord | null> {
   try {
     const payload = buildOrderNotifyPayload(event, order);
-    const notification = insertNotification({
+    const notification = await insertNotification({
       event,
       orderId: order.id,
       partnerName: order.partnerName,

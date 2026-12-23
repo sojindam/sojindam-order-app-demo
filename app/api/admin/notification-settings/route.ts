@@ -9,8 +9,8 @@ export async function GET() {
   if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
   return jsonOk({
     ok: true,
-    settings: getNotificationSettings(),
-    deliveries: listWebhookDeliveries(10),
+    settings: await getNotificationSettings(),
+    deliveries: await listWebhookDeliveries(10),
   });
 }
 
@@ -30,10 +30,10 @@ export async function PATCH(request: Request) {
     }
   }
 
-  saveNotificationSettings(parsed.data);
+  await saveNotificationSettings(parsed.data);
   return jsonOk({
     ok: true,
-    settings: getNotificationSettings(),
-    deliveries: listWebhookDeliveries(10),
+    settings: await getNotificationSettings(),
+    deliveries: await listWebhookDeliveries(10),
   });
 }

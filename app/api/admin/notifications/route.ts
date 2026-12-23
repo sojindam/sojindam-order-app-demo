@@ -13,8 +13,8 @@ export async function GET() {
   if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
   return jsonOk({
     ok: true,
-    unread: countUnreadNotifications(),
-    notifications: listNotifications(30),
+    unread: await countUnreadNotifications(),
+    notifications: await listNotifications(30),
   });
 }
 
@@ -27,15 +27,15 @@ export async function POST(request: Request) {
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
   if (parsed.data.id) {
-    const notification = markNotificationRead(parsed.data.id);
+    const notification = await markNotificationRead(parsed.data.id);
     if (!notification) return jsonError("알림을 찾을 수 없습니다.", 404);
   } else {
-    markAllNotificationsRead();
+    await markAllNotificationsRead();
   }
 
   return jsonOk({
     ok: true,
-    unread: countUnreadNotifications(),
-    notifications: listNotifications(30),
+    unread: await countUnreadNotifications(),
+    notifications: await listNotifications(30),
   });
 }

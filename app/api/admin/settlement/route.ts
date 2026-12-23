@@ -13,5 +13,5 @@ export async function GET(request: Request) {
   const parsed = monthSchema.safeParse(month);
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  return jsonOk({ ok: true, settlement: getMonthlySettlement(parsed.data) });
+  return jsonOk({ ok: true, settlement: await getMonthlySettlement(parsed.data) });
 }

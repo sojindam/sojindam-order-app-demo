@@ -6,7 +6,7 @@ import { buildSessionCookie } from "@/lib/session";
 import { firstZodError, partnerLoginSchema } from "@/lib/validations";
 
 export async function POST(request: Request) {
-  const limited = rateLimitOrReject(request, "auth-partner", 12, 10 * 60 * 1000);
+  const limited = await rateLimitOrReject(request, "auth-partner", 12, 10 * 60 * 1000);
   if (limited) return limited;
   if (!assertSameOrigin(request)) return jsonError("허용되지 않은 요청입니다.", 403);
 
@@ -20,16 +20,16 @@ export async function POST(request: Request) {
     | undefined;
 
   if (partnerId) {
-    partner = getPartnerAuth(partnerId);
+    partner = await getPartnerAuth(partnerId);
     if (!partner || partner.active !== 1 || !verifySecret(code, partner.code_salt, partner.code_hash)) {
       return jsonError("거래처 또는 발주 코드가 올바르지 않습니다.", 401);
     }
   } else {
-    partner = findPartnerByCode(code, (salt, hash) => verifySecret(code, salt, hash));
+    partner = await findPartnerByCode(code, (salt, hash) => verifySecret(code, salt, hash));
     if (!partner) return jsonError("발주 코드가 올바르지 않습니다.", 401);
   }
 
-  const cookie = buildSessionCookie("partner", partner.id);
+  const cookie = await buildSessionCookie("partner", partner.id);
   const response = NextResponse.json({
     ok: true,
     partner: { id: partner.id, name: partner.name },

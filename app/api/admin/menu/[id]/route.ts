@@ -12,7 +12,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
   const { id } = await context.params;
-  const item = updateMenuItem(id, parsed.data);
+  const item = await updateMenuItem(id, parsed.data);
   if (!item) return jsonError("메뉴를 찾을 수 없습니다.", 404);
   return jsonOk({ ok: true, item });
 }

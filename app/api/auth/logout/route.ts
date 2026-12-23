@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE } from "@/lib/session";
+import { clearSessionCookie, SESSION_COOKIE } from "@/lib/session";
 
 export async function POST() {
+  await clearSessionCookie();
   const response = NextResponse.json({ ok: true });
   response.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,

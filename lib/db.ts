@@ -1,10 +1,18 @@
 import "server-only";
-import { accessSync, constants, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { hashSecret, randomId, randomSecret, verifySecret } from "@/lib/crypto";
 import { DEFAULT_ADMIN_PIN, SEED_MENU, SEED_PARTNERS } from "@/lib/seed";
+import {
+  ensureSqlReady,
+  execute,
+  exec,
+  getDbKind,
+  query,
+  queryOne,
+  setSqlInitializer,
+  withTransaction,
+  type SqlRow,
+} from "@/lib/sql";
 import type {
   DailySummary,
   MenuItem,
@@ -19,44 +27,17 @@ import type {
   PartnerRecord,
   ProductionRow,
   PublicPartner,
+  SessionPayload,
+  SessionRole,
   SettlementRow,
   WebhookDeliveryLog,
 } from "@/lib/types";
-
-type SqlValue = string | number | null;
-
-const globalForDb = globalThis as unknown as {
-  sojindamDb?: DatabaseSync;
-};
-
-function ensureWritableDir(dir: string) {
-  mkdirSync(dir, { recursive: true });
-  accessSync(dir, constants.W_OK);
-}
-
-function dbPath() {
-  if (process.env.SOJINDAM_DB_PATH) {
-    const file = process.env.SOJINDAM_DB_PATH;
-    ensureWritableDir(path.dirname(file));
-    return file;
-  }
-
-  const preferredDir = path.join(process.cwd(), "data");
-  try {
-    ensureWritableDir(preferredDir);
-    return path.join(preferredDir, "sojindam.sqlite");
-  } catch {
-    const fallbackDir = path.join(tmpdir(), "sojindam-data");
-    ensureWritableDir(fallbackDir);
-    return path.join(fallbackDir, "sojindam.sqlite");
-  }
-}
 
 function nowIso() {
   return new Date().toISOString();
 }
 
-function asMenuItem(row: Record<string, SqlValue>): MenuItem {
+function asMenuItem(row: SqlRow): MenuItem {
   return {
     id: String(row.id),
     name: String(row.name),
@@ -70,7 +51,7 @@ function asMenuItem(row: Record<string, SqlValue>): MenuItem {
   };
 }
 
-function asPartner(row: Record<string, SqlValue>): PartnerRecord {
+function asPartner(row: SqlRow): PartnerRecord {
   const code = row.code == null || row.code === "" ? null : String(row.code);
   return {
     id: String(row.id),
@@ -82,25 +63,8 @@ function asPartner(row: Record<string, SqlValue>): PartnerRecord {
   };
 }
 
-function openDatabase(): DatabaseSync {
-  const file = dbPath();
-  mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA busy_timeout = 5000;");
-  migrate(db);
-  migrateSoldOutColumn(db);
-  seedIfNeeded(db);
-  migrateMenuCategories(db);
-  dedupeStrawberryNutella(db);
-  ensureCatalogMenu(db);
-  migrateOrderCutoff(db);
-  return db;
-}
-
-function migrate(db: DatabaseSync) {
-  db.exec(`
+async function migrate() {
+  await exec(`
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -109,6 +73,7 @@ function migrate(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS partners (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
+      code TEXT,
       code_salt TEXT NOT NULL,
       code_hash TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
@@ -122,7 +87,7 @@ function migrate(db: DatabaseSync) {
       category TEXT NOT NULL,
       unit_price INTEGER NOT NULL,
       unit TEXT NOT NULL,
-      vat_rate REAL NOT NULL,
+      vat_rate DOUBLE PRECISION NOT NULL,
       available INTEGER NOT NULL DEFAULT 1,
       sold_out INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL,
@@ -153,7 +118,7 @@ function migrate(db: DatabaseSync) {
       category TEXT NOT NULL,
       unit_price INTEGER NOT NULL,
       unit TEXT NOT NULL,
-      vat_rate REAL NOT NULL,
+      vat_rate DOUBLE PRECISION NOT NULL,
       quantity INTEGER NOT NULL,
       supply_amount INTEGER NOT NULL,
       vat_amount INTEGER NOT NULL,
@@ -188,15 +153,42 @@ function migrate(db: DatabaseSync) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL,
+      partner_id TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL,
+      reset_at BIGINT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_created ON webhook_deliveries(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
   `);
 
-  const partnerColumns = db.prepare("PRAGMA table_info(partners)").all() as Array<{ name: string }>;
-  if (!partnerColumns.some((column) => column.name === "code")) {
-    db.exec("ALTER TABLE partners ADD COLUMN code TEXT");
+  if (getDbKind() === "sqlite") {
+    const partnerColumns = await query("PRAGMA table_info(partners)");
+    if (!partnerColumns.some((column) => column.name === "code")) {
+      await exec("ALTER TABLE partners ADD COLUMN code TEXT");
+    }
+    const menuColumns = await query("PRAGMA table_info(menu_items)");
+    if (!menuColumns.some((column) => column.name === "sold_out")) {
+      await exec("ALTER TABLE menu_items ADD COLUMN sold_out INTEGER NOT NULL DEFAULT 0");
+      await execute(
+        `UPDATE menu_items
+         SET sold_out = 1, available = 1, updated_at = ?
+         WHERE available = 0 AND name != ?`,
+        [nowIso(), "초코생딸기"],
+      );
+    }
   }
-
 }
 
 const CATEGORY_RENAMES: Array<[string, string]> = [
@@ -208,285 +200,306 @@ const CATEGORY_RENAMES: Array<[string, string]> = [
   ["1호 케이크", "1호"],
 ];
 
-function migrateMenuCategories(db: DatabaseSync) {
-  const updateMenu = db.prepare("UPDATE menu_items SET category = ?, updated_at = ? WHERE category = ?");
-  const updateOrderItems = db.prepare("UPDATE order_items SET category = ? WHERE category = ?");
+async function migrateMenuCategories() {
   const stamp = nowIso();
   for (const [from, to] of CATEGORY_RENAMES) {
-    updateMenu.run(to, stamp, from);
-    updateOrderItems.run(to, from);
+    await execute("UPDATE menu_items SET category = ?, updated_at = ? WHERE category = ?", [to, stamp, from]);
+    await execute("UPDATE order_items SET category = ? WHERE category = ?", [to, from]);
   }
 }
 
-function dedupeStrawberryNutella(db: DatabaseSync) {
-  const nutella = db.prepare("SELECT id FROM menu_items WHERE name = ?").get("딸기 누텔라") as { id: string } | undefined;
-  const choco = db.prepare("SELECT id FROM menu_items WHERE name = ?").get("초코생딸기") as { id: string } | undefined;
+async function dedupeStrawberryNutella() {
+  const nutella = await queryOne("SELECT id FROM menu_items WHERE name = ?", ["딸기 누텔라"]);
+  const choco = await queryOne("SELECT id FROM menu_items WHERE name = ?", ["초코생딸기"]);
   if (!nutella || !choco) return;
-
-  const referenced = db.prepare("SELECT 1 AS found FROM order_items WHERE menu_item_id = ? LIMIT 1").get(choco.id) as
-    | { found: number }
-    | undefined;
+  const referenced = await queryOne("SELECT 1 AS found FROM order_items WHERE menu_item_id = ? LIMIT 1", [
+    String(choco.id),
+  ]);
   if (referenced) {
-    db.prepare("UPDATE menu_items SET available = 0, updated_at = ? WHERE id = ?").run(nowIso(), choco.id);
+    await execute("UPDATE menu_items SET available = 0, updated_at = ? WHERE id = ?", [nowIso(), String(choco.id)]);
     return;
   }
-  db.prepare("DELETE FROM menu_items WHERE id = ?").run(choco.id);
+  await execute("DELETE FROM menu_items WHERE id = ?", [String(choco.id)]);
 }
 
-function migrateSoldOutColumn(db: DatabaseSync) {
-  const columns = db.prepare("PRAGMA table_info(menu_items)").all() as Array<{ name: string }>;
-  if (columns.some((column) => column.name === "sold_out")) return;
-
-  db.exec("ALTER TABLE menu_items ADD COLUMN sold_out INTEGER NOT NULL DEFAULT 0");
-  // Previous admin toggle used available=0 as 품절 and hid the item.
-  // Keep hidden duplicates hidden, and convert other unavailable rows into visible sold-out items.
-  db.prepare(
-    `UPDATE menu_items
-     SET sold_out = 1, available = 1, updated_at = ?
-     WHERE available = 0 AND name != ?`,
-  ).run(nowIso(), "초코생딸기");
-}
-
-function ensureCatalogMenu(db: DatabaseSync) {
-  const findByName = db.prepare("SELECT id FROM menu_items WHERE name = ?");
-  const insert = db.prepare(`
-    INSERT INTO menu_items
-      (id, name, category, unit_price, unit, vat_rate, available, sort_order, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-  `);
-  const updateSort = db.prepare("UPDATE menu_items SET sort_order = ?, category = ?, updated_at = ? WHERE id = ?");
+async function ensureCatalogMenu() {
   const stamp = nowIso();
-
-  SEED_MENU.forEach((item, index) => {
-    const existing = findByName.get(item.name) as { id: string } | undefined;
+  for (const [index, item] of SEED_MENU.entries()) {
+    const existing = await queryOne("SELECT id FROM menu_items WHERE name = ?", [item.name]);
     if (!existing) {
-      insert.run(
-        randomId(),
-        item.name,
-        item.category,
-        item.unitPrice,
-        item.unit,
-        item.vatRate,
-        index + 1,
-        stamp,
-        stamp,
+      await execute(
+        `INSERT INTO menu_items
+          (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)`,
+        [randomId(), item.name, item.category, item.unitPrice, item.unit, item.vatRate, index + 1, stamp, stamp],
       );
-      return;
+      continue;
     }
-    updateSort.run(index + 1, item.category, stamp, existing.id);
-  });
+    await execute("UPDATE menu_items SET sort_order = ?, category = ?, updated_at = ? WHERE id = ?", [
+      index + 1,
+      item.category,
+      stamp,
+      String(existing.id),
+    ]);
+  }
 }
 
 const DEFAULT_ORDER_CUTOFF = "15:00";
 const LEGACY_ORDER_CUTOFFS = new Set(["18:00", "18", "18:00:00"]);
 
-function migrateOrderCutoff(db: DatabaseSync) {
-  const current = getSetting(db, "order_cutoff");
-  if (!current || LEGACY_ORDER_CUTOFFS.has(current)) {
-    setSetting(db, "order_cutoff", DEFAULT_ORDER_CUTOFF);
-  }
+async function getSetting(key: string): Promise<string | null> {
+  const row = await queryOne("SELECT value FROM settings WHERE key = ?", [key]);
+  return row?.value == null ? null : String(row.value);
 }
 
-export function getOrderCutoff(): string {
-  migrateOrderCutoff(getDb());
-  return getSetting(getDb(), "order_cutoff") ?? DEFAULT_ORDER_CUTOFF;
-}
-
-function getSetting(db: DatabaseSync, key: string): string | null {
-  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as
-    | { value: string }
-    | undefined;
-  return row?.value ?? null;
-}
-
-function setSetting(db: DatabaseSync, key: string, value: string) {
-  db.prepare(
+async function setSetting(key: string, value: string) {
+  await execute(
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  ).run(key, value);
+    [key, value],
+  );
 }
 
-function seedIfNeeded(db: DatabaseSync) {
-  if (!getSetting(db, "session_secret")) {
-    setSetting(db, "session_secret", randomSecret());
+async function migrateOrderCutoff() {
+  const current = await getSetting("order_cutoff");
+  if (!current || LEGACY_ORDER_CUTOFFS.has(current)) {
+    await setSetting("order_cutoff", DEFAULT_ORDER_CUTOFF);
   }
+}
 
-  if (!getSetting(db, "admin_pin_hash")) {
+async function seedIfNeeded() {
+  if (!(await getSetting("session_secret"))) {
+    await setSetting("session_secret", randomSecret());
+  }
+  if (!(await getSetting("admin_pin_hash"))) {
     const hashed = hashSecret(DEFAULT_ADMIN_PIN);
-    setSetting(db, "admin_pin_salt", hashed.salt);
-    setSetting(db, "admin_pin_hash", hashed.hash);
+    await setSetting("admin_pin_salt", hashed.salt);
+    await setSetting("admin_pin_hash", hashed.hash);
   }
 
-  const menuCount = db.prepare("SELECT COUNT(*) AS count FROM menu_items").get() as { count: number };
-  if (Number(menuCount.count) === 0) {
-    const insert = db.prepare(`
-      INSERT INTO menu_items
-        (id, name, category, unit_price, unit, vat_rate, available, sort_order, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-    `);
+  const menuCount = await queryOne("SELECT COUNT(*) AS count FROM menu_items");
+  if (Number(menuCount?.count ?? 0) === 0) {
     const stamp = nowIso();
-    SEED_MENU.forEach((item, index) => {
-      insert.run(
-        randomId(),
-        item.name,
-        item.category,
-        item.unitPrice,
-        item.unit,
-        item.vatRate,
-        index + 1,
-        stamp,
-        stamp,
+    for (const [index, item] of SEED_MENU.entries()) {
+      await execute(
+        `INSERT INTO menu_items
+          (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)`,
+        [randomId(), item.name, item.category, item.unitPrice, item.unit, item.vatRate, index + 1, stamp, stamp],
       );
-    });
-  }
-
-  const partnerCount = db.prepare("SELECT COUNT(*) AS count FROM partners").get() as { count: number };
-  if (Number(partnerCount.count) === 0) {
-    const insert = db.prepare(`
-      INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-    `);
-    const stamp = nowIso();
-    for (const partner of SEED_PARTNERS) {
-      const hashed = hashSecret(partner.code);
-      insert.run(randomId(), partner.name, partner.code, hashed.salt, hashed.hash, stamp, stamp);
     }
   }
 
-  backfillPartnerCodes(db);
+  const partnerCount = await queryOne("SELECT COUNT(*) AS count FROM partners");
+  if (Number(partnerCount?.count ?? 0) === 0) {
+    const stamp = nowIso();
+    for (const partner of SEED_PARTNERS) {
+      const hashed = hashSecret(partner.code);
+      await execute(
+        `INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+        [randomId(), partner.name, partner.code, hashed.salt, hashed.hash, stamp, stamp],
+      );
+    }
+  }
+
+  await backfillPartnerCodes();
 }
 
-function backfillPartnerCodes(db: DatabaseSync) {
-  const rows = db
-    .prepare("SELECT id, name, code, code_salt, code_hash FROM partners")
-    .all() as Array<{ id: string; name: string; code: string | null; code_salt: string; code_hash: string }>;
-  const update = db.prepare("UPDATE partners SET code = ? WHERE id = ?");
+async function backfillPartnerCodes() {
+  const rows = await query("SELECT id, name, code, code_salt, code_hash FROM partners");
   for (const row of rows) {
     if (row.code) continue;
     const seed = SEED_PARTNERS.find((partner) => partner.name === row.name);
     if (!seed) continue;
-    if (verifySecret(seed.code, row.code_salt, row.code_hash)) {
-      update.run(seed.code, row.id);
+    if (verifySecret(seed.code, String(row.code_salt), String(row.code_hash))) {
+      await execute("UPDATE partners SET code = ? WHERE id = ?", [seed.code, String(row.id)]);
     }
   }
 }
 
-export function getDb(): DatabaseSync {
-  if (!globalForDb.sojindamDb) {
-    globalForDb.sojindamDb = openDatabase();
-  }
-  return globalForDb.sojindamDb;
+async function initializeDatabase() {
+  await migrate();
+  await seedIfNeeded();
+  await migrateMenuCategories();
+  await dedupeStrawberryNutella();
+  await ensureCatalogMenu();
+  await migrateOrderCutoff();
 }
 
-export function withTransaction<T>(fn: (db: DatabaseSync) => T): T {
-  const db = getDb();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = fn(db);
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+setSqlInitializer(initializeDatabase);
+
+export async function ensureDb() {
+  await ensureSqlReady();
 }
 
-export function getSessionSecret(): string {
-  const secret = getSetting(getDb(), "session_secret");
+export function currentDbKind() {
+  return getDbKind();
+}
+
+export async function getOrderCutoff(): Promise<string> {
+  await ensureDb();
+  await migrateOrderCutoff();
+  return (await getSetting("order_cutoff")) ?? DEFAULT_ORDER_CUTOFF;
+}
+
+export async function getSessionSecret(): Promise<string> {
+  await ensureDb();
+  const secret = await getSetting("session_secret");
   if (!secret) throw new Error("세션 비밀값이 없습니다.");
   return secret;
 }
 
-export function getAdminPinRecord(): { salt: string; hash: string } {
-  const db = getDb();
-  const salt = getSetting(db, "admin_pin_salt");
-  const hash = getSetting(db, "admin_pin_hash");
+function hashToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function createDbSession(role: SessionRole, partnerId?: string) {
+  await ensureDb();
+  const token = randomSecret();
+  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14).toISOString();
+  await execute(
+    `INSERT INTO sessions (id, token_hash, role, partner_id, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [randomId(), hashToken(token), role, partnerId ?? null, expiresAt, nowIso()],
+  );
+  return { token, expiresAt };
+}
+
+export async function readDbSession(token: string): Promise<SessionPayload | null> {
+  await ensureDb();
+  const row = await queryOne("SELECT role, partner_id, expires_at FROM sessions WHERE token_hash = ?", [hashToken(token)]);
+  if (!row) return null;
+  const exp = Date.parse(String(row.expires_at));
+  if (!Number.isFinite(exp) || exp < Date.now()) {
+    await execute("DELETE FROM sessions WHERE token_hash = ?", [hashToken(token)]);
+    return null;
+  }
+  const role = String(row.role);
+  if (role !== "partner" && role !== "admin") return null;
+  return {
+    role,
+    partnerId: row.partner_id ? String(row.partner_id) : undefined,
+    exp,
+  };
+}
+
+export async function deleteDbSession(token: string) {
+  await ensureDb();
+  await execute("DELETE FROM sessions WHERE token_hash = ?", [hashToken(token)]);
+}
+
+export async function consumeRateLimit(key: string, limit: number, windowMs: number) {
+  await ensureDb();
+  const now = Date.now();
+  return withTransaction(async (tx) => {
+    const rows = await tx.query("SELECT count, reset_at FROM rate_limits WHERE key = ?", [key]);
+    const current = rows[0];
+    if (!current || Number(current.reset_at) <= now) {
+      await tx.query(
+        `INSERT INTO rate_limits (key, count, reset_at) VALUES (?, 1, ?)
+         ON CONFLICT(key) DO UPDATE SET count = 1, reset_at = excluded.reset_at`,
+        [key, now + windowMs],
+      );
+      return { ok: true, remaining: limit - 1, retryAfterSec: Math.ceil(windowMs / 1000) };
+    }
+    if (Number(current.count) >= limit) {
+      return {
+        ok: false,
+        remaining: 0,
+        retryAfterSec: Math.max(1, Math.ceil((Number(current.reset_at) - now) / 1000)),
+      };
+    }
+    await tx.query("UPDATE rate_limits SET count = count + 1 WHERE key = ?", [key]);
+    return {
+      ok: true,
+      remaining: limit - Number(current.count) - 1,
+      retryAfterSec: Math.max(1, Math.ceil((Number(current.reset_at) - now) / 1000)),
+    };
+  });
+}
+
+export async function getAdminPinRecord(): Promise<{ salt: string; hash: string }> {
+  await ensureDb();
+  const salt = await getSetting("admin_pin_salt");
+  const hash = await getSetting("admin_pin_hash");
   if (!salt || !hash) throw new Error("관리자 PIN이 설정되지 않았습니다.");
   return { salt, hash };
 }
 
-export function updateAdminPin(pin: string) {
+export async function updateAdminPin(pin: string) {
+  await ensureDb();
   const hashed = hashSecret(pin);
-  const db = getDb();
-  setSetting(db, "admin_pin_salt", hashed.salt);
-  setSetting(db, "admin_pin_hash", hashed.hash);
+  await setSetting("admin_pin_salt", hashed.salt);
+  await setSetting("admin_pin_hash", hashed.hash);
 }
 
-export function listPublicPartners(): PublicPartner[] {
-  return (
-    getDb()
-      .prepare("SELECT id, name FROM partners WHERE active = 1 ORDER BY name COLLATE NOCASE")
-      .all() as Array<{ id: string; name: string }>
-  ).map((row) => ({ id: row.id, name: row.name }));
+export async function listPublicPartners(): Promise<PublicPartner[]> {
+  await ensureDb();
+  const rows = await query("SELECT id, name FROM partners WHERE active = 1 ORDER BY LOWER(name)");
+  return rows.map((row) => ({ id: String(row.id), name: String(row.name) }));
 }
 
-export function listPartners(): PartnerRecord[] {
-  return (
-    getDb()
-      .prepare("SELECT id, name, code, active, created_at, updated_at FROM partners ORDER BY name COLLATE NOCASE")
-      .all() as Array<Record<string, SqlValue>>
-  ).map(asPartner);
+export async function listPartners(): Promise<PartnerRecord[]> {
+  await ensureDb();
+  const rows = await query("SELECT id, name, code, active, created_at, updated_at FROM partners ORDER BY LOWER(name)");
+  return rows.map(asPartner);
 }
 
-export function getPartnerAuth(partnerId: string) {
-  return getDb()
-    .prepare(
-      "SELECT id, name, code_salt, code_hash, active FROM partners WHERE id = ?",
-    )
-    .get(partnerId) as
-    | { id: string; name: string; code_salt: string; code_hash: string; active: number }
-    | undefined;
+export async function getPartnerAuth(partnerId: string) {
+  await ensureDb();
+  return queryOne("SELECT id, name, code_salt, code_hash, active FROM partners WHERE id = ?", [partnerId]) as Promise<
+    { id: string; name: string; code_salt: string; code_hash: string; active: number } | undefined
+  >;
 }
 
-export function findPartnerByCode(code: string, verify: (salt: string, hash: string) => boolean) {
-  const rows = getDb()
-    .prepare("SELECT id, name, code_salt, code_hash, active FROM partners WHERE active = 1")
-    .all() as Array<{
-    id: string;
-    name: string;
-    code_salt: string;
-    code_hash: string;
-    active: number;
-  }>;
-  return rows.find((row) => verify(row.code_salt, row.code_hash)) ?? null;
+export async function findPartnerByCode(code: string, verify: (salt: string, hash: string) => boolean) {
+  await ensureDb();
+  const rows = await query("SELECT id, name, code_salt, code_hash, active FROM partners WHERE active = 1");
+  const match = rows.find((row) => verify(String(row.code_salt), String(row.code_hash)));
+  if (!match) return null;
+  return {
+    id: String(match.id),
+    name: String(match.name),
+    code_salt: String(match.code_salt),
+    code_hash: String(match.code_hash),
+    active: Number(match.active),
+  };
 }
 
-export function getPartner(partnerId: string): PartnerRecord | null {
-  const row = getDb()
-    .prepare("SELECT id, name, code, active, created_at, updated_at FROM partners WHERE id = ?")
-    .get(partnerId) as Record<string, SqlValue> | undefined;
+export async function getPartner(partnerId: string): Promise<PartnerRecord | null> {
+  await ensureDb();
+  const row = await queryOne("SELECT id, name, code, active, created_at, updated_at FROM partners WHERE id = ?", [partnerId]);
   return row ? asPartner(row) : null;
 }
 
-export function createPartner(name: string, code: string): PartnerRecord {
+export async function createPartner(name: string, code: string): Promise<PartnerRecord> {
+  await ensureDb();
   const hashed = hashSecret(code);
   const id = randomId();
   const stamp = nowIso();
-  getDb()
-    .prepare(
-      `INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-    )
-    .run(id, name, code, hashed.salt, hashed.hash, stamp, stamp);
-  return getPartner(id)!;
+  await execute(
+    `INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+    [id, name, code, hashed.salt, hashed.hash, stamp, stamp],
+  );
+  return (await getPartner(id))!;
 }
 
-export function updatePartner(
+export async function updatePartner(
   id: string,
   patch: { name?: string; code?: string; active?: boolean },
-): PartnerRecord | null {
-  const current = getPartner(id);
+): Promise<PartnerRecord | null> {
+  const current = await getPartner(id);
   if (!current) return null;
   const stamp = nowIso();
   if (patch.code) {
     const hashed = hashSecret(patch.code);
-    getDb()
-      .prepare(
-        `UPDATE partners
-         SET name = ?, code = ?, code_salt = ?, code_hash = ?, active = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
+    await execute(
+      `UPDATE partners
+       SET name = ?, code = ?, code_salt = ?, code_hash = ?, active = ?, updated_at = ?
+       WHERE id = ?`,
+      [
         patch.name ?? current.name,
         patch.code,
         hashed.salt,
@@ -494,35 +507,34 @@ export function updatePartner(
         patch.active === undefined ? (current.active ? 1 : 0) : patch.active ? 1 : 0,
         stamp,
         id,
-      );
+      ],
+    );
   } else {
-    getDb()
-      .prepare("UPDATE partners SET name = ?, active = ?, updated_at = ? WHERE id = ?")
-      .run(
-        patch.name ?? current.name,
-        patch.active === undefined ? (current.active ? 1 : 0) : patch.active ? 1 : 0,
-        stamp,
-        id,
-      );
+    await execute("UPDATE partners SET name = ?, active = ?, updated_at = ? WHERE id = ?", [
+      patch.name ?? current.name,
+      patch.active === undefined ? (current.active ? 1 : 0) : patch.active ? 1 : 0,
+      stamp,
+      id,
+    ]);
   }
   return getPartner(id);
 }
 
-export function listMenu(includeHidden = false): MenuItem[] {
+export async function listMenu(includeHidden = false): Promise<MenuItem[]> {
+  await ensureDb();
   const sql = includeHidden
     ? "SELECT * FROM menu_items ORDER BY sort_order, name"
     : "SELECT * FROM menu_items WHERE available = 1 ORDER BY sort_order, name";
-  return (getDb().prepare(sql).all() as Array<Record<string, SqlValue>>).map(asMenuItem);
+  return (await query(sql)).map(asMenuItem);
 }
 
-export function getMenuItem(id: string): MenuItem | null {
-  const row = getDb().prepare("SELECT * FROM menu_items WHERE id = ?").get(id) as
-    | Record<string, SqlValue>
-    | undefined;
+export async function getMenuItem(id: string): Promise<MenuItem | null> {
+  await ensureDb();
+  const row = await queryOne("SELECT * FROM menu_items WHERE id = ?", [id]);
   return row ? asMenuItem(row) : null;
 }
 
-export function createMenuItem(input: {
+export async function createMenuItem(input: {
   name: string;
   category: string;
   unitPrice: number;
@@ -530,19 +542,16 @@ export function createMenuItem(input: {
   vatRate: number;
   available: boolean;
   isSoldOut?: boolean;
-}): MenuItem {
+}): Promise<MenuItem> {
+  await ensureDb();
   const id = randomId();
   const stamp = nowIso();
-  const maxSort = getDb().prepare("SELECT COALESCE(MAX(sort_order), 0) AS max FROM menu_items").get() as {
-    max: number;
-  };
-  getDb()
-    .prepare(
-      `INSERT INTO menu_items
-        (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
+  const maxSort = await queryOne("SELECT COALESCE(MAX(sort_order), 0) AS max FROM menu_items");
+  await execute(
+    `INSERT INTO menu_items
+      (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
       id,
       input.name,
       input.category,
@@ -551,14 +560,15 @@ export function createMenuItem(input: {
       input.vatRate,
       input.available ? 1 : 0,
       input.isSoldOut ? 1 : 0,
-      Number(maxSort.max) + 1,
+      Number(maxSort?.max ?? 0) + 1,
       stamp,
       stamp,
-    );
-  return getMenuItem(id)!;
+    ],
+  );
+  return (await getMenuItem(id))!;
 }
 
-export function updateMenuItem(
+export async function updateMenuItem(
   id: string,
   patch: Partial<{
     name: string;
@@ -570,16 +580,14 @@ export function updateMenuItem(
     isSoldOut: boolean;
     sortOrder: number;
   }>,
-): MenuItem | null {
-  const current = getMenuItem(id);
+): Promise<MenuItem | null> {
+  const current = await getMenuItem(id);
   if (!current) return null;
-  getDb()
-    .prepare(
-      `UPDATE menu_items
-       SET name = ?, category = ?, unit_price = ?, unit = ?, vat_rate = ?, available = ?, sold_out = ?, sort_order = ?, updated_at = ?
-       WHERE id = ?`,
-    )
-    .run(
+  await execute(
+    `UPDATE menu_items
+     SET name = ?, category = ?, unit_price = ?, unit = ?, vat_rate = ?, available = ?, sold_out = ?, sort_order = ?, updated_at = ?
+     WHERE id = ?`,
+    [
       patch.name ?? current.name,
       patch.category ?? current.category,
       patch.unitPrice ?? current.unitPrice,
@@ -590,16 +598,14 @@ export function updateMenuItem(
       patch.sortOrder ?? current.sortOrder,
       nowIso(),
       id,
-    );
+    ],
+  );
   return getMenuItem(id);
 }
 
-function loadOrderItems(orderId: string): OrderLine[] {
-  return (
-    getDb()
-      .prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY name")
-      .all(orderId) as Array<Record<string, SqlValue>>
-  ).map((row) => ({
+async function loadOrderItems(orderId: string): Promise<OrderLine[]> {
+  const rows = await query("SELECT * FROM order_items WHERE order_id = ? ORDER BY name", [orderId]);
+  return rows.map((row) => ({
     menuItemId: String(row.menu_item_id),
     name: String(row.name),
     category: String(row.category),
@@ -613,7 +619,7 @@ function loadOrderItems(orderId: string): OrderLine[] {
   }));
 }
 
-function asOrder(row: Record<string, SqlValue>): OrderRecord {
+async function asOrder(row: SqlRow): Promise<OrderRecord> {
   return {
     id: String(row.id),
     partnerId: String(row.partner_id),
@@ -628,7 +634,7 @@ function asOrder(row: Record<string, SqlValue>): OrderRecord {
     grandTotal: Number(row.grand_total),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
-    items: loadOrderItems(String(row.id)),
+    items: await loadOrderItems(String(row.id)),
   };
 }
 
@@ -638,33 +644,32 @@ const ORDER_SELECT = `
   JOIN partners ON partners.id = orders.partner_id
 `;
 
-export function getOrder(id: string): OrderRecord | null {
-  const row = getDb().prepare(`${ORDER_SELECT} WHERE orders.id = ?`).get(id) as
-    | Record<string, SqlValue>
-    | undefined;
+export async function getOrder(id: string): Promise<OrderRecord | null> {
+  await ensureDb();
+  const row = await queryOne(`${ORDER_SELECT} WHERE orders.id = ?`, [id]);
   return row ? asOrder(row) : null;
 }
 
-export function listPartnerOrders(partnerId: string): OrderRecord[] {
-  return (
-    getDb()
-      .prepare(`${ORDER_SELECT} WHERE orders.partner_id = ? ORDER BY orders.delivery_date DESC, orders.created_at DESC`)
-      .all(partnerId) as Array<Record<string, SqlValue>>
-  ).map(asOrder);
+export async function listPartnerOrders(partnerId: string): Promise<OrderRecord[]> {
+  await ensureDb();
+  const rows = await query(`${ORDER_SELECT} WHERE orders.partner_id = ? ORDER BY orders.delivery_date DESC, orders.created_at DESC`, [
+    partnerId,
+  ]);
+  return Promise.all(rows.map(asOrder));
 }
 
-export function findOpenOrder(partnerId: string, deliveryDate: string): OrderRecord | null {
-  const row = getDb()
-    .prepare(
-      `${ORDER_SELECT}
-       WHERE orders.partner_id = ? AND orders.delivery_date = ? AND orders.status = '접수됨'
-       ORDER BY orders.created_at DESC LIMIT 1`,
-    )
-    .get(partnerId, deliveryDate) as Record<string, SqlValue> | undefined;
+export async function findOpenOrder(partnerId: string, deliveryDate: string): Promise<OrderRecord | null> {
+  await ensureDb();
+  const row = await queryOne(
+    `${ORDER_SELECT}
+     WHERE orders.partner_id = ? AND orders.delivery_date = ? AND orders.status = '접수됨'
+     ORDER BY orders.created_at DESC LIMIT 1`,
+    [partnerId, deliveryDate],
+  );
   return row ? asOrder(row) : null;
 }
 
-export function insertOrder(input: {
+export async function insertOrder(input: {
   partnerId: string;
   deliveryDate: string;
   note: string;
@@ -674,53 +679,55 @@ export function insertOrder(input: {
   vatAmount: number;
   grandTotal: number;
   items: OrderLine[];
-}): OrderRecord {
+}): Promise<OrderRecord> {
+  await ensureDb();
   const id = randomId();
   const stamp = nowIso();
-  withTransaction((db) => {
-    db.prepare(
+  await withTransaction(async (tx) => {
+    await tx.query(
       `INSERT INTO orders
         (id, partner_id, delivery_date, status, note, cake_pans, cookie_count, supply_amount, vat_amount, grand_total, created_at, updated_at)
        VALUES (?, ?, ?, '접수됨', ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      input.partnerId,
-      input.deliveryDate,
-      input.note,
-      input.cakePans,
-      input.cookieCount,
-      input.supplyAmount,
-      input.vatAmount,
-      input.grandTotal,
-      stamp,
-      stamp,
-    );
-    const insertItem = db.prepare(
-      `INSERT INTO order_items
-        (id, order_id, menu_item_id, name, category, unit_price, unit, vat_rate, quantity, supply_amount, vat_amount, line_total)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.partnerId,
+        input.deliveryDate,
+        input.note,
+        input.cakePans,
+        input.cookieCount,
+        input.supplyAmount,
+        input.vatAmount,
+        input.grandTotal,
+        stamp,
+        stamp,
+      ],
     );
     for (const item of input.items) {
-      insertItem.run(
-        randomId(),
-        id,
-        item.menuItemId,
-        item.name,
-        item.category,
-        item.unitPrice,
-        item.unit,
-        item.vatRate,
-        item.quantity,
-        item.supplyAmount,
-        item.vatAmount,
-        item.lineTotal,
+      await tx.query(
+        `INSERT INTO order_items
+          (id, order_id, menu_item_id, name, category, unit_price, unit, vat_rate, quantity, supply_amount, vat_amount, line_total)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          randomId(),
+          id,
+          item.menuItemId,
+          item.name,
+          item.category,
+          item.unitPrice,
+          item.unit,
+          item.vatRate,
+          item.quantity,
+          item.supplyAmount,
+          item.vatAmount,
+          item.lineTotal,
+        ],
       );
     }
   });
-  return getOrder(id)!;
+  return (await getOrder(id))!;
 }
 
-export function replaceOrder(
+export async function replaceOrder(
   orderId: string,
   input: {
     deliveryDate: string;
@@ -732,66 +739,63 @@ export function replaceOrder(
     grandTotal: number;
     items: OrderLine[];
   },
-): OrderRecord {
+): Promise<OrderRecord> {
+  await ensureDb();
   const stamp = nowIso();
-  withTransaction((db) => {
-    db.prepare(
+  await withTransaction(async (tx) => {
+    await tx.query(
       `UPDATE orders
        SET delivery_date = ?, note = ?, cake_pans = ?, cookie_count = ?, supply_amount = ?, vat_amount = ?, grand_total = ?, updated_at = ?
        WHERE id = ?`,
-    ).run(
-      input.deliveryDate,
-      input.note,
-      input.cakePans,
-      input.cookieCount,
-      input.supplyAmount,
-      input.vatAmount,
-      input.grandTotal,
-      stamp,
-      orderId,
-    );
-    db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
-    const insertItem = db.prepare(
-      `INSERT INTO order_items
-        (id, order_id, menu_item_id, name, category, unit_price, unit, vat_rate, quantity, supply_amount, vat_amount, line_total)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const item of input.items) {
-      insertItem.run(
-        randomId(),
+      [
+        input.deliveryDate,
+        input.note,
+        input.cakePans,
+        input.cookieCount,
+        input.supplyAmount,
+        input.vatAmount,
+        input.grandTotal,
+        stamp,
         orderId,
-        item.menuItemId,
-        item.name,
-        item.category,
-        item.unitPrice,
-        item.unit,
-        item.vatRate,
-        item.quantity,
-        item.supplyAmount,
-        item.vatAmount,
-        item.lineTotal,
+      ],
+    );
+    await tx.query("DELETE FROM order_items WHERE order_id = ?", [orderId]);
+    for (const item of input.items) {
+      await tx.query(
+        `INSERT INTO order_items
+          (id, order_id, menu_item_id, name, category, unit_price, unit, vat_rate, quantity, supply_amount, vat_amount, line_total)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          randomId(),
+          orderId,
+          item.menuItemId,
+          item.name,
+          item.category,
+          item.unitPrice,
+          item.unit,
+          item.vatRate,
+          item.quantity,
+          item.supplyAmount,
+          item.vatAmount,
+          item.lineTotal,
+        ],
       );
     }
   });
-  return getOrder(orderId)!;
+  return (await getOrder(orderId))!;
 }
 
-export function updateOrderStatus(orderId: string, status: OrderStatus): OrderRecord | null {
-  const current = getOrder(orderId);
+export async function updateOrderStatus(orderId: string, status: OrderStatus): Promise<OrderRecord | null> {
+  const current = await getOrder(orderId);
   if (!current) return null;
-  getDb()
-    .prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?")
-    .run(status, nowIso(), orderId);
+  await execute("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?", [status, nowIso(), orderId]);
   return getOrder(orderId);
 }
 
-export function getDailySummary(date: string): DailySummary {
-  const orders = (
-    getDb()
-      .prepare(`${ORDER_SELECT} WHERE orders.delivery_date = ? ORDER BY partners.name, orders.created_at`)
-      .all(date) as Array<Record<string, SqlValue>>
-  ).map(asOrder);
-
+export async function getDailySummary(date: string): Promise<DailySummary> {
+  await ensureDb();
+  const rows = await query(`${ORDER_SELECT} WHERE orders.delivery_date = ? ORDER BY partners.name, orders.created_at`, [date]);
+  const orders = await Promise.all(rows.map(asOrder));
   const active = orders.filter((order) => order.status !== "취소");
   const productionMap = new Map<string, ProductionRow>();
   for (const order of active) {
@@ -807,7 +811,6 @@ export function getDailySummary(date: string): DailySummary {
       productionMap.set(item.menuItemId, current);
     }
   }
-
   const production = [...productionMap.values()].sort((a, b) => a.name.localeCompare(b.name, "ko"));
   return {
     date,
@@ -822,27 +825,27 @@ export function getDailySummary(date: string): DailySummary {
   };
 }
 
-export function getMonthlySettlement(month: string): MonthlySettlement {
+export async function getMonthlySettlement(month: string): Promise<MonthlySettlement> {
+  await ensureDb();
   const start = `${month}-01`;
   const end = `${month}-31`;
-  const rows = getDb()
-    .prepare(
-      `SELECT
-         partners.id AS partner_id,
-         partners.name AS partner_name,
-         COUNT(orders.id) AS order_count,
-         COALESCE(SUM(orders.cake_pans), 0) AS cake_pans,
-         COALESCE(SUM(orders.cookie_count), 0) AS cookie_count,
-         COALESCE(SUM(orders.supply_amount), 0) AS supply_amount,
-         COALESCE(SUM(orders.vat_amount), 0) AS vat_amount,
-         COALESCE(SUM(orders.grand_total), 0) AS grand_total
-       FROM orders
-       JOIN partners ON partners.id = orders.partner_id
-       WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
-       GROUP BY partners.id, partners.name
-       ORDER BY partners.name COLLATE NOCASE`,
-    )
-    .all(start, end) as Array<Record<string, SqlValue>>;
+  const rows = await query(
+    `SELECT
+       partners.id AS partner_id,
+       partners.name AS partner_name,
+       COUNT(orders.id) AS order_count,
+       COALESCE(SUM(orders.cake_pans), 0) AS cake_pans,
+       COALESCE(SUM(orders.cookie_count), 0) AS cookie_count,
+       COALESCE(SUM(orders.supply_amount), 0) AS supply_amount,
+       COALESCE(SUM(orders.vat_amount), 0) AS vat_amount,
+       COALESCE(SUM(orders.grand_total), 0) AS grand_total
+     FROM orders
+     JOIN partners ON partners.id = orders.partner_id
+     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
+     GROUP BY partners.id, partners.name
+     ORDER BY LOWER(partners.name)`,
+    [start, end],
+  );
 
   const mapped: SettlementRow[] = rows.map((row) => ({
     partnerId: String(row.partner_id),
@@ -865,45 +868,38 @@ export function getMonthlySettlement(month: string): MonthlySettlement {
       acc.grandTotal += row.grandTotal;
       return acc;
     },
-    {
-      orderCount: 0,
-      cakePans: 0,
-      cookieCount: 0,
-      supplyAmount: 0,
-      vatAmount: 0,
-      grandTotal: 0,
-    },
+    { orderCount: 0, cakePans: 0, cookieCount: 0, supplyAmount: 0, vatAmount: 0, grandTotal: 0 },
   );
 
   return { month, rows: mapped, totals };
 }
 
-export function listSettlementDetails(month: string) {
+export async function listSettlementDetails(month: string) {
+  await ensureDb();
   const start = `${month}-01`;
   const end = `${month}-31`;
-  return getDb()
-    .prepare(
-      `SELECT
-         orders.delivery_date,
-         partners.name AS partner_name,
-         order_items.name AS item_name,
-         order_items.quantity,
-         order_items.unit,
-         order_items.unit_price,
-         order_items.supply_amount,
-         order_items.vat_amount,
-         order_items.line_total,
-         orders.status
-       FROM order_items
-       JOIN orders ON orders.id = order_items.order_id
-       JOIN partners ON partners.id = orders.partner_id
-       WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
-       ORDER BY orders.delivery_date, partners.name, order_items.name`,
-    )
-    .all(start, end) as Array<Record<string, SqlValue>>;
+  return query(
+    `SELECT
+       orders.delivery_date,
+       partners.name AS partner_name,
+       order_items.name AS item_name,
+       order_items.quantity,
+       order_items.unit,
+       order_items.unit_price,
+       order_items.supply_amount,
+       order_items.vat_amount,
+       order_items.line_total,
+       orders.status
+     FROM order_items
+     JOIN orders ON orders.id = order_items.order_id
+     JOIN partners ON partners.id = orders.partner_id
+     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
+     ORDER BY orders.delivery_date, partners.name, order_items.name`,
+    [start, end],
+  );
 }
 
-function asNotification(row: Record<string, SqlValue>): NotificationRecord {
+function asNotification(row: SqlRow): NotificationRecord {
   return {
     id: String(row.id),
     event: row.event as OrderNotifyEvent,
@@ -918,7 +914,7 @@ function asNotification(row: Record<string, SqlValue>): NotificationRecord {
   };
 }
 
-export function insertNotification(input: {
+export async function insertNotification(input: {
   event: OrderNotifyEvent;
   orderId: string;
   partnerName: string;
@@ -927,16 +923,15 @@ export function insertNotification(input: {
   grandTotal: number;
   text: string;
   payload: string;
-}): NotificationRecord {
+}): Promise<NotificationRecord> {
+  await ensureDb();
   const id = randomId();
   const stamp = nowIso();
-  getDb()
-    .prepare(
-      `INSERT INTO notifications
-        (id, event, order_id, partner_name, delivery_date, item_summary, grand_total, text, payload, read, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-    )
-    .run(
+  await execute(
+    `INSERT INTO notifications
+      (id, event, order_id, partner_name, delivery_date, item_summary, grand_total, text, payload, read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+    [
       id,
       input.event,
       input.orderId,
@@ -947,63 +942,62 @@ export function insertNotification(input: {
       input.text,
       input.payload,
       stamp,
-    );
-  return getNotification(id)!;
+    ],
+  );
+  return (await getNotification(id))!;
 }
 
-export function getNotification(id: string): NotificationRecord | null {
-  const row = getDb().prepare("SELECT * FROM notifications WHERE id = ?").get(id) as
-    | Record<string, SqlValue>
-    | undefined;
+export async function getNotification(id: string): Promise<NotificationRecord | null> {
+  await ensureDb();
+  const row = await queryOne("SELECT * FROM notifications WHERE id = ?", [id]);
   return row ? asNotification(row) : null;
 }
 
-export function listNotifications(limit = 30): NotificationRecord[] {
-  return (
-    getDb()
-      .prepare("SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?")
-      .all(limit) as Array<Record<string, SqlValue>>
-  ).map(asNotification);
+export async function listNotifications(limit = 30): Promise<NotificationRecord[]> {
+  await ensureDb();
+  return (await query("SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?", [limit])).map(asNotification);
 }
 
-export function countUnreadNotifications(): number {
-  const row = getDb().prepare("SELECT COUNT(*) AS count FROM notifications WHERE read = 0").get() as {
-    count: number;
-  };
-  return Number(row.count);
+export async function countUnreadNotifications(): Promise<number> {
+  await ensureDb();
+  const row = await queryOne("SELECT COUNT(*) AS count FROM notifications WHERE read = 0");
+  return Number(row?.count ?? 0);
 }
 
-export function markNotificationRead(id: string): NotificationRecord | null {
-  getDb().prepare("UPDATE notifications SET read = 1 WHERE id = ?").run(id);
+export async function markNotificationRead(id: string): Promise<NotificationRecord | null> {
+  await ensureDb();
+  await execute("UPDATE notifications SET read = 1 WHERE id = ?", [id]);
   return getNotification(id);
 }
 
-export function markAllNotificationsRead() {
-  getDb().prepare("UPDATE notifications SET read = 1 WHERE read = 0").run();
+export async function markAllNotificationsRead() {
+  await ensureDb();
+  await execute("UPDATE notifications SET read = 1 WHERE read = 0");
 }
 
-function settingFlag(key: string, fallback: boolean) {
-  const value = getSetting(getDb(), key);
+async function settingFlag(key: string, fallback: boolean) {
+  const value = await getSetting(key);
   if (value === null) return fallback;
   return value === "1";
 }
 
-export function getNotificationSettings(): NotificationSettings {
-  const db = getDb();
+export async function getNotificationSettings(): Promise<NotificationSettings> {
+  await ensureDb();
   return {
-    webhookUrl: getSetting(db, "webhook_url") ?? "",
-    webhookSecretSet: Boolean(getSetting(db, "webhook_secret")),
-    onCreated: settingFlag("webhook_on_created", true),
-    onUpdated: settingFlag("webhook_on_updated", true),
-    onCanceled: settingFlag("webhook_on_canceled", true),
+    webhookUrl: (await getSetting("webhook_url")) ?? "",
+    webhookSecretSet: Boolean(await getSetting("webhook_secret")),
+    onCreated: await settingFlag("webhook_on_created", true),
+    onUpdated: await settingFlag("webhook_on_updated", true),
+    onCanceled: await settingFlag("webhook_on_canceled", true),
   };
 }
 
-export function getWebhookSecret(): string {
-  return getSetting(getDb(), "webhook_secret") ?? "";
+export async function getWebhookSecret(): Promise<string> {
+  await ensureDb();
+  return (await getSetting("webhook_secret")) ?? "";
 }
 
-export function saveNotificationSettings(input: {
+export async function saveNotificationSettings(input: {
   webhookUrl: string;
   webhookSecret?: string;
   clearSecret?: boolean;
@@ -1011,32 +1005,32 @@ export function saveNotificationSettings(input: {
   onUpdated: boolean;
   onCanceled: boolean;
 }) {
-  const db = getDb();
-  setSetting(db, "webhook_url", input.webhookUrl);
-  if (input.clearSecret) setSetting(db, "webhook_secret", "");
+  await ensureDb();
+  await setSetting("webhook_url", input.webhookUrl);
+  if (input.clearSecret) await setSetting("webhook_secret", "");
   else if (typeof input.webhookSecret === "string" && input.webhookSecret.length > 0) {
-    setSetting(db, "webhook_secret", input.webhookSecret);
+    await setSetting("webhook_secret", input.webhookSecret);
   }
-  setSetting(db, "webhook_on_created", input.onCreated ? "1" : "0");
-  setSetting(db, "webhook_on_updated", input.onUpdated ? "1" : "0");
-  setSetting(db, "webhook_on_canceled", input.onCanceled ? "1" : "0");
+  await setSetting("webhook_on_created", input.onCreated ? "1" : "0");
+  await setSetting("webhook_on_updated", input.onUpdated ? "1" : "0");
+  await setSetting("webhook_on_canceled", input.onCanceled ? "1" : "0");
 }
 
-export function insertWebhookDelivery(input: {
+export async function insertWebhookDelivery(input: {
   event: string;
   url: string;
   httpStatus: number | null;
   success: boolean;
   error: string;
-}): WebhookDeliveryLog {
+}): Promise<WebhookDeliveryLog> {
+  await ensureDb();
   const id = randomId();
   const stamp = nowIso();
-  getDb()
-    .prepare(
-      `INSERT INTO webhook_deliveries (id, event, url, http_status, success, error, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(id, input.event, input.url, input.httpStatus, input.success ? 1 : 0, input.error, stamp);
+  await execute(
+    `INSERT INTO webhook_deliveries (id, event, url, http_status, success, error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, input.event, input.url, input.httpStatus, input.success ? 1 : 0, input.error, stamp],
+  );
   return {
     id,
     event: input.event,
@@ -1048,12 +1042,10 @@ export function insertWebhookDelivery(input: {
   };
 }
 
-export function listWebhookDeliveries(limit = 10): WebhookDeliveryLog[] {
-  return (
-    getDb()
-      .prepare("SELECT * FROM webhook_deliveries ORDER BY created_at DESC LIMIT ?")
-      .all(limit) as Array<Record<string, SqlValue>>
-  ).map((row) => ({
+export async function listWebhookDeliveries(limit = 10): Promise<WebhookDeliveryLog[]> {
+  await ensureDb();
+  const rows = await query("SELECT * FROM webhook_deliveries ORDER BY created_at DESC LIMIT ?", [limit]);
+  return rows.map((row) => ({
     id: String(row.id),
     event: String(row.event),
     url: String(row.url),

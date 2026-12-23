@@ -3,10 +3,10 @@ import { getMenuItem } from "@/lib/db";
 import { buildOrderLines } from "@/lib/pricing";
 import type { MenuItem, OrderLine, OrderTotals } from "@/lib/types";
 
-export function resolveOrderItems(
+export async function resolveOrderItems(
   items: Array<{ menuItemId: string; quantity: number }>,
   options?: { allowUnavailable?: boolean },
-): { ok: true; lines: OrderLine[]; totals: OrderTotals } | { ok: false; message: string } {
+): Promise<{ ok: true; lines: OrderLine[]; totals: OrderTotals } | { ok: false; message: string }> {
   const merged = new Map<string, number>();
   for (const item of items) {
     merged.set(item.menuItemId, (merged.get(item.menuItemId) ?? 0) + item.quantity);
@@ -16,7 +16,7 @@ export function resolveOrderItems(
   const soldOutNames: string[] = [];
   for (const [menuItemId, quantity] of merged) {
     if (quantity <= 0) continue;
-    const menuItem = getMenuItem(menuItemId);
+    const menuItem = await getMenuItem(menuItemId);
     if (!menuItem || !menuItem.available) {
       return { ok: false, message: "메뉴에 없는 품목이 있습니다." };
     }
