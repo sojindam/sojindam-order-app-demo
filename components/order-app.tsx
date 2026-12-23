@@ -3,10 +3,12 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { CakeThumb } from "@/components/cake-thumb";
-import { PartnerNav } from "@/components/partner-nav";
+import { OPEN_CHECKOUT_EVENT, PartnerNav } from "@/components/partner-nav";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import {
+  DEFAULT_ORDER_CUTOFF,
+  formatCutoffLabel,
   formatDeliveryDate,
   formatKRW,
   isPastCutoff,
@@ -45,6 +47,7 @@ export function OrderApp() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [receipt, setReceipt] = useState<OrderRecord | null>(null);
   const [copied, setCopied] = useState(false);
+  const [cutoff, setCutoff] = useState(DEFAULT_ORDER_CUTOFF);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,11 +73,12 @@ export function OrderApp() {
         setPartner(session.session.partner);
 
         const [menuData, orderData] = await Promise.all([
-          api<{ items: MenuItem[] }>("/api/menu"),
+          api<{ items: MenuItem[]; cutoff?: string }>("/api/menu"),
           api<{ orders: OrderRecord[] }>("/api/orders"),
         ]);
         if (cancelled) return;
         setMenu(menuData.items);
+        if (menuData.cutoff) setCutoff(menuData.cutoff);
         setPastOrders(orderData.orders);
 
         if (editId) {
@@ -107,10 +111,35 @@ export function OrderApp() {
     return matchCategory && matchQuery;
   });
   const selectedCount = totals.cakePans + totals.cookieCount;
+  const cutoffLabel = formatCutoffLabel(cutoff);
+
+  function openCheckout() {
+    if (selectedCount === 0) {
+      showToast("먼저 케이크나 쿠키 수량을 담아주세요.");
+      return;
+    }
+    setCheckoutOpen(true);
+  }
+
+  useEffect(() => {
+    document.body.dataset.orderReceipt = receipt ? "1" : "0";
+    return () => {
+      delete document.body.dataset.orderReceipt;
+    };
+  }, [receipt]);
+
+  useEffect(() => {
+    const onOpen = () => openCheckout();
+    window.addEventListener(OPEN_CHECKOUT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CHECKOUT_EVENT, onOpen);
+    // selectedCount is read inside openCheckout via closure; rebind when cart changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCount]);
 
   async function reloadMenu() {
-    const menuData = await api<{ items: MenuItem[] }>("/api/menu");
+    const menuData = await api<{ items: MenuItem[]; cutoff?: string }>("/api/menu");
     setMenu(menuData.items);
+    if (menuData.cutoff) setCutoff(menuData.cutoff);
     setQuantities((current) => {
       const next = { ...current };
       for (const item of menuData.items) {
@@ -391,14 +420,16 @@ export function OrderApp() {
       <div className="fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-30 bg-[var(--color-cream)] px-3 pb-2 pt-2">
         <button
           type="button"
-          disabled={selectedCount === 0}
-          onClick={() => setCheckoutOpen(true)}
-          className="pressable mx-auto flex min-h-14 w-full max-w-lg items-center justify-between rounded-[20px] bg-[var(--color-espresso)] px-4 text-white disabled:opacity-50"
+          onClick={openCheckout}
+          className="pressable mx-auto flex min-h-14 w-full max-w-lg items-center justify-between rounded-[20px] bg-[var(--color-espresso)] px-4 text-white"
         >
           <span className="text-sm font-semibold">
             총 {totals.cakePans}판 / 쿠키 {totals.cookieCount}개
           </span>
-          <span className="text-base font-bold tabular">{formatKRW(totals.grandTotal)}</span>
+          <span className="flex items-center gap-2">
+            <span className="text-base font-bold tabular">{formatKRW(totals.grandTotal)}</span>
+            <span className="text-sm font-semibold">발주서 ›</span>
+          </span>
         </button>
       </div>
 
@@ -427,12 +458,12 @@ export function OrderApp() {
               className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-4 text-base"
             />
             <p className="mt-1 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(deliveryDate)} 납품</p>
-            {isPastCutoff(deliveryDate) ? (
+            {isPastCutoff(deliveryDate, new Date(), cutoff) ? (
               <p className="mt-2 rounded-2xl bg-[#f8e4d4] px-3 py-2 text-sm text-[var(--color-amber-dark)]">
-                전일 18:00 마감이 지났습니다. 테스트·긴급 발주는 계속 넣을 수 있습니다.
+                전일 {cutoffLabel} 마감이 지났습니다. 테스트·긴급 발주는 계속 넣을 수 있습니다.
               </p>
             ) : (
-              <p className="mt-2 text-sm text-[var(--color-muted)]">기본 마감은 납품 전일 18:00입니다.</p>
+              <p className="mt-2 text-sm text-[var(--color-muted)]">기본 마감은 {cutoffLabel}까지입니다.</p>
             )}
 
             <label className="mt-4 block text-sm font-semibold" htmlFor="note">

@@ -55,12 +55,27 @@ export function currentMonthSeoul(): string {
   return seoulNowParts().date.slice(0, 7);
 }
 
-export function isPastCutoff(deliveryDate: string, now = new Date()): boolean {
+export const DEFAULT_ORDER_CUTOFF = "15:00";
+
+export function parseCutoffHour(cutoff = DEFAULT_ORDER_CUTOFF): number {
+  const hour = Number(cutoff.split(":")[0]);
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 15;
+}
+
+export function formatCutoffLabel(cutoff = DEFAULT_ORDER_CUTOFF): string {
+  const hour = parseCutoffHour(cutoff);
+  if (hour === 0) return "오전 12시";
+  if (hour < 12) return `오전 ${hour}시`;
+  if (hour === 12) return "오후 12시";
+  return `오후 ${hour - 12}시`;
+}
+
+export function isPastCutoff(deliveryDate: string, now = new Date(), cutoff = DEFAULT_ORDER_CUTOFF): boolean {
   const cutoffDate = addDays(deliveryDate, -1);
   const { date, hour } = seoulNowParts(now);
   if (date > cutoffDate) return true;
   if (date < cutoffDate) return false;
-  return hour >= 18;
+  return hour >= parseCutoffHour(cutoff);
 }
 
 export function monthRange(month: string): { start: string; end: string } {

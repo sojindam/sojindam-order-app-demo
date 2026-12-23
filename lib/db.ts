@@ -95,6 +95,7 @@ function openDatabase(): DatabaseSync {
   migrateMenuCategories(db);
   dedupeStrawberryNutella(db);
   ensureCatalogMenu(db);
+  migrateOrderCutoff(db);
   return db;
 }
 
@@ -274,6 +275,21 @@ function ensureCatalogMenu(db: DatabaseSync) {
     }
     updateSort.run(index + 1, item.category, stamp, existing.id);
   });
+}
+
+const DEFAULT_ORDER_CUTOFF = "15:00";
+const LEGACY_ORDER_CUTOFFS = new Set(["18:00", "18", "18:00:00"]);
+
+function migrateOrderCutoff(db: DatabaseSync) {
+  const current = getSetting(db, "order_cutoff");
+  if (!current || LEGACY_ORDER_CUTOFFS.has(current)) {
+    setSetting(db, "order_cutoff", DEFAULT_ORDER_CUTOFF);
+  }
+}
+
+export function getOrderCutoff(): string {
+  migrateOrderCutoff(getDb());
+  return getSetting(getDb(), "order_cutoff") ?? DEFAULT_ORDER_CUTOFF;
 }
 
 function getSetting(db: DatabaseSync, key: string): string | null {

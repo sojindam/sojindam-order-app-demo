@@ -78,6 +78,7 @@ pass("partner login sets session cookie");
 
 const menu = await request("/api/menu", { cookie: partnerCookie });
 assert(menu.response.ok, "menu fetch failed");
+assert(menu.json.cutoff === "15:00", `default cutoff should be 15:00, got ${menu.json.cutoff}`);
 const strawberry = menu.json.items.find((item) => item.name === "딸기 생크림");
 const cookieItem = menu.json.items.find((item) => item.name === "쿠키");
 const tiramisu1 = menu.json.items.find((item) => item.name === "티라미수 1호");
