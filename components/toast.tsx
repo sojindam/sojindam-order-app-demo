@@ -30,7 +30,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {items.map((item) => (
           <p
             key={item.id}
-            className="toast-enter pointer-events-auto max-w-sm rounded-2xl bg-[var(--color-espresso)] px-4 py-3 text-sm font-medium text-white shadow-[0_10px_30px_rgba(42,29,20,0.18)]"
+            className="toast-enter float-shadow pointer-events-auto max-w-sm rounded-2xl bg-[var(--color-espresso)] px-4 py-3 text-sm font-medium text-white"
           >
             {item.message}
           </p>

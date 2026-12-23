@@ -154,7 +154,7 @@ export function AdminAlerts({
       <div className="flex flex-wrap items-center gap-2">
         <span
           className={`inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold ${
-            liveStatus === "live" ? "bg-[#e7f0e2] text-[var(--color-sage)]" : "bg-[#f8e4d4] text-[var(--color-amber-dark)]"
+            liveStatus === "live" ? "bg-[var(--color-highlight)] text-[var(--color-sage)]" : "bg-[var(--color-surface-2)] text-[var(--color-amber-dark)]"
           }`}
         >
           {liveLabel}
@@ -210,7 +210,7 @@ export function AdminAlerts({
             role="dialog"
             aria-modal="true"
             aria-label="최근 알림"
-            className="sheet-enter absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[28px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4 safe-bottom md:inset-y-0 md:left-auto md:right-0 md:w-[380px] md:rounded-none md:rounded-l-[28px]"
+            className="sheet-enter float-shadow absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[28px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4 safe-bottom md:inset-y-0 md:left-auto md:right-0 md:w-[380px] md:rounded-none md:rounded-l-[28px]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">

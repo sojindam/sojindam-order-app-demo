@@ -27,12 +27,13 @@ export default function AdminLoginPage() {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-8 safe-bottom">
-      <p className="text-sm font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
-      <h1 className="mt-1 text-3xl font-bold">사장님 관리</h1>
+      <div className="card-surface px-5 py-7 text-center">
+      <p className="text-[11px] font-semibold tracking-[0.22em] text-[var(--color-caramel)]">SOJINDAM</p>
+      <h1 className="mt-2 text-3xl font-bold">소진담 서산점</h1>
       <p className="mt-2 text-sm text-[var(--color-cocoa)]">
-        실시간 주문, 오늘 생산표, 월별 정산을 한 손 조작으로 관리합니다.
+        사장님 관리 · 실시간 주문, 오늘 생산표, 월별 정산
       </p>
-      <form onSubmit={onSubmit} className="card-surface mt-6 p-5">
+      <form onSubmit={onSubmit} className="mt-6 text-left">
         <label className="block text-sm font-semibold" htmlFor="pin">
           관리자 PIN
         </label>
@@ -52,11 +53,12 @@ export default function AdminLoginPage() {
         <button
           type="submit"
           disabled={loading || pin.length < 4}
-          className="pressable mt-5 min-h-12 w-full rounded-2xl bg-[var(--color-espresso)] font-semibold text-white disabled:opacity-50"
+          className="pressable mt-5 min-h-12 w-full rounded-2xl bg-[var(--color-amber)] font-semibold text-white disabled:bg-[var(--color-surface-2)] disabled:text-[var(--color-muted)]"
         >
           {loading ? "확인 중..." : "관리 화면 열기"}
         </button>
       </form>
+      </div>
       <p className="mt-4 text-sm text-[var(--color-cocoa)]">
         데모 PIN은 <strong>0000</strong>이며, 설정에서 바로 바꿀 수 있습니다.
       </p>

@@ -2,21 +2,22 @@
 
 @theme {
   --font-sans: var(--font-pretendard), "Pretendard", "Noto Sans KR", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --color-cream: #f6efe4;
-  --color-paper: #fffaf3;
-  --color-surface: #fffdf9;
-  --color-espresso: #2a1d14;
-  --color-cocoa: #5a4033;
-  --color-muted: #5f4c40;
-  --color-amber: #b86a2e;
-  --color-amber-dark: #8f4f1d;
-  --color-caramel: #c9843d;
-  --color-strawberry: #b4232c;
-  --color-sage: #3f6b3a;
-  --color-line: #e6d7c4;
-  --color-line-strong: #b9a48d;
-  --color-soldout: #8d7b6d;
-  --color-highlight: #fff1d8;
+  --color-cream: #f7f5f2;
+  --color-paper: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-2: #efece6;
+  --color-espresso: #1f1b18;
+  --color-cocoa: #4d453f;
+  --color-muted: #665d56;
+  --color-amber: #5c3d2e;
+  --color-amber-dark: #432b20;
+  --color-caramel: #7a5643;
+  --color-strawberry: #a6232c;
+  --color-sage: #2e5b37;
+  --color-line: #e4dfd7;
+  --color-line-strong: #8e847a;
+  --color-soldout: #756b63;
+  --color-highlight: #f3ece4;
   --radius-card: 18px;
   --radius-control: 14px;
 }
@@ -24,15 +25,24 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 5.5rem;
+    scroll-padding-bottom: 6.75rem;
   }
 
   body {
-    background: var(--color-cream);
+    background:
+      linear-gradient(180deg, rgba(92, 61, 46, 0.028), rgba(247, 245, 242, 0) 168px),
+      var(--color-cream);
     color: var(--color-espresso);
     word-break: keep-all;
     overflow-wrap: break-word;
     line-height: 1.65;
     min-height: 100dvh;
+  }
+
+  h1,
+  h2 {
+    letter-spacing: -0.02em;
   }
 
   :focus-visible {
@@ -73,12 +83,16 @@
 
 .card-surface {
   border: 1px solid var(--color-line);
-  background: var(--color-paper);
+  background: var(--color-surface);
   border-radius: var(--radius-card);
 }
 
+.float-shadow {
+  box-shadow: 0 10px 30px -12px rgba(31, 27, 24, 0.14);
+}
+
 .skeleton {
-  background: linear-gradient(90deg, #efe4d4 0%, #f7efe4 45%, #efe4d4 100%);
+  background: linear-gradient(90deg, #efece6 0%, #f7f5f2 45%, #efece6 100%);
   background-size: 200% 100%;
   animation: skeleton-shine 1.2s ease-in-out infinite;
 }
@@ -99,7 +113,7 @@
 }
 
 @keyframes kpi-flash {
-  0% { background: #ffe3b8; }
+  0% { background: #f3ece4; }
   100% { background: var(--color-paper); }
 }
 

@@ -17,7 +17,7 @@ export function PartnerNav() {
   return (
     <nav
       aria-label="거래처 메뉴"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] bg-[var(--color-paper)]/95 backdrop-blur"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] bg-[color-mix(in_srgb,var(--color-cream)_96%,transparent)]"
     >
       <ul className="mx-auto grid max-w-lg grid-cols-3 px-2 pt-1 safe-bottom">
         {TABS.map((tab) => {
