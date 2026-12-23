@@ -1,7 +1,10 @@
-import { createPartner, listPartners } from "@/lib/db";
+import { createPartner, findActivePartnerConflict, listPartners } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
 import { requireAdminSession } from "@/lib/session";
 import { firstZodError, partnerCreateSchema } from "@/lib/validations";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export async function GET() {
   const admin = await requireAdminSession();
@@ -16,6 +19,10 @@ export async function POST(request: Request) {
 
   const parsed = partnerCreateSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
+
+  const conflict = await findActivePartnerConflict(parsed.data.name, parsed.data.code);
+  if (conflict === "name") return jsonError("이미 등록된 거래처 이름입니다.", 409);
+  if (conflict === "code") return jsonError("이미 사용 중인 코드입니다.", 409);
 
   const partner = await createPartner(parsed.data.name, parsed.data.code);
   return jsonOk({ ok: true, partner });

@@ -69,7 +69,7 @@ export function AdminApp() {
   }
 
   async function loadPartners() {
-    const data = await api<{ partners: PartnerRecord[] }>("/api/admin/partners");
+    const data = await api<{ partners: PartnerRecord[] }>("/api/admin/partners", { cache: "no-store" });
     setPartners(data.partners);
   }
 
@@ -366,6 +366,7 @@ export function AdminApp() {
             <PartnerManager
               partners={partners}
               origin={origin}
+              onPartners={setPartners}
               onReload={loadPartners}
               onError={setError}
               onNotice={setNotice}
@@ -629,31 +630,52 @@ function MenuManager({
 function PartnerManager({
   partners,
   origin,
+  onPartners,
   onReload,
   onError,
   onNotice,
 }: {
   partners: PartnerRecord[];
   origin: string;
+  onPartners: (partners: PartnerRecord[]) => void;
   onReload: () => Promise<void>;
   onError: (value: string) => void;
   onNotice: (value: string) => void;
 }) {
   const showToast = useToast();
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  function sortPartners(next: PartnerRecord[]) {
+    return [...next].sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  }
 
   async function addPartner(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    if (adding) return;
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    setAdding(true);
+    setFormError("");
+    onError("");
     try {
-      await api("/api/admin/partners", {
+      const created = await api<{ partner: PartnerRecord }>("/api/admin/partners", {
         method: "POST",
-        body: JSON.stringify({ name: String(form.get("name")), code: String(form.get("code")) }),
+        cache: "no-store",
+        body: JSON.stringify({ name: String(form.get("name")).trim(), code: String(form.get("code")).trim() }),
       });
-      event.currentTarget.reset();
+      onPartners(sortPartners([...partners.filter((item) => item.id !== created.partner.id), created.partner]));
+      formEl.reset();
       await onReload();
-      onNotice("거래처를 추가했습니다.");
+      onNotice("거래처가 추가되었습니다");
+      showToast("거래처가 추가되었습니다");
     } catch (err) {
-      onError(err instanceof Error ? err.message : "추가하지 못했습니다.");
+      const message = err instanceof Error ? err.message : "추가하지 못했습니다.";
+      setFormError(message);
+      onError(message);
+    } finally {
+      setAdding(false);
     }
   }
 
@@ -690,10 +712,15 @@ function PartnerManager({
       <form onSubmit={addPartner} className="grid gap-3 card-surface p-4 md:grid-cols-3">
         <input name="name" required placeholder="거래처명" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
         <input name="code" required inputMode="numeric" maxLength={4} placeholder="코드 4자리" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
-        <button type="submit" className="min-h-12 rounded-2xl bg-[var(--color-espresso)] font-semibold text-white">
-          거래처 추가
+        <button
+          type="submit"
+          disabled={adding}
+          className="min-h-12 rounded-2xl bg-[var(--color-espresso)] font-semibold text-white disabled:opacity-60"
+        >
+          {adding ? "추가 중..." : "거래처 추가"}
         </button>
       </form>
+      {formError ? <p className="text-sm font-medium text-[var(--color-strawberry)]">{formError}</p> : null}
 
       <ul className="space-y-3">
         {partners.map((partner) => (
@@ -717,29 +744,93 @@ function PartnerManager({
                 <button
                   type="button"
                   onClick={async () => {
-                    await api(`/api/admin/partners/${partner.id}`, {
-                      method: "PATCH",
-                      body: JSON.stringify({ active: !partner.active }),
-                    });
-                    await onReload();
+                    try {
+                      const updated = await api<{ partner: PartnerRecord }>(`/api/admin/partners/${partner.id}`, {
+                        method: "PATCH",
+                        cache: "no-store",
+                        body: JSON.stringify({ active: !partner.active }),
+                      });
+                      onPartners(partners.map((item) => (item.id === updated.partner.id ? updated.partner : item)));
+                      await onReload();
+                    } catch (err) {
+                      onError(err instanceof Error ? err.message : "상태를 바꾸지 못했습니다.");
+                    }
                   }}
                   className="min-h-11 rounded-full bg-[var(--color-paper)] px-4 text-sm font-medium"
                 >
                   {partner.active ? "중지" : "다시 사용"}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteId(partner.id)}
+                  className="min-h-11 rounded-full px-4 text-sm font-semibold text-[var(--color-strawberry)]"
+                >
+                  삭제
+                </button>
               </div>
             </div>
+            {pendingDeleteId === partner.id ? (
+              <div className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
+                <p className="text-sm font-semibold">&quot;{partner.name}&quot; 거래처를 삭제할까요?</p>
+                <p className="mt-1 text-sm text-[var(--color-cocoa)]">주문 내역이 없으면 목록에서 바로 지워집니다.</p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteId(null)}
+                    className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const result = await api<{ deleted: boolean; partner?: PartnerRecord; message?: string }>(
+                          `/api/admin/partners/${partner.id}`,
+                          {
+                            method: "DELETE",
+                            cache: "no-store",
+                          },
+                        );
+                        setPendingDeleteId(null);
+                        if (result.deleted) {
+                          onPartners(partners.filter((item) => item.id !== partner.id));
+                        } else if (result.partner) {
+                          onPartners(partners.map((item) => (item.id === result.partner?.id ? result.partner : item)));
+                        }
+                        await onReload();
+                        const message = result.message || (result.deleted ? "거래처를 삭제했습니다." : "거래처를 비활성 처리했습니다.");
+                        onNotice(message);
+                        showToast(message);
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : "삭제하지 못했습니다.");
+                      }
+                    }}
+                    className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white"
+                  >
+                    삭제
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
               <input
                 defaultValue={partner.name}
                 className="min-h-11 flex-1 rounded-2xl border border-[var(--color-line-strong)] px-3"
                 onBlur={async (event) => {
-                  if (event.target.value !== partner.name) {
-                    await api(`/api/admin/partners/${partner.id}`, {
+                  const nextName = event.target.value.trim();
+                  if (!nextName || nextName === partner.name) return;
+                  try {
+                    const updated = await api<{ partner: PartnerRecord }>(`/api/admin/partners/${partner.id}`, {
                       method: "PATCH",
-                      body: JSON.stringify({ name: event.target.value }),
+                      cache: "no-store",
+                      body: JSON.stringify({ name: nextName }),
                     });
+                    onPartners(sortPartners(partners.map((item) => (item.id === updated.partner.id ? updated.partner : item))));
                     await onReload();
+                  } catch (err) {
+                    event.target.value = partner.name;
+                    onError(err instanceof Error ? err.message : "이름을 바꾸지 못했습니다.");
                   }
                 }}
               />
@@ -749,14 +840,19 @@ function PartnerManager({
                 placeholder="새 코드"
                 className="min-h-11 w-28 rounded-2xl border border-[var(--color-line-strong)] px-3"
                 onBlur={async (event) => {
-                  if (/^\d{4}$/.test(event.target.value)) {
-                    await api(`/api/admin/partners/${partner.id}`, {
+                  if (!/^\d{4}$/.test(event.target.value)) return;
+                  try {
+                    const updated = await api<{ partner: PartnerRecord }>(`/api/admin/partners/${partner.id}`, {
                       method: "PATCH",
+                      cache: "no-store",
                       body: JSON.stringify({ code: event.target.value }),
                     });
                     event.target.value = "";
+                    onPartners(partners.map((item) => (item.id === updated.partner.id ? updated.partner : item)));
                     await onReload();
                     onNotice("발주 코드를 변경했습니다.");
+                  } catch (err) {
+                    onError(err instanceof Error ? err.message : "코드를 바꾸지 못했습니다.");
                   }
                 }}
               />
