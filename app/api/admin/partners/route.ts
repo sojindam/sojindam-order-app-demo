@@ -1,0 +1,22 @@
+import { createPartner, listPartners } from "@/lib/db";
+import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
+import { requireAdminSession } from "@/lib/session";
+import { firstZodError, partnerCreateSchema } from "@/lib/validations";
+
+export async function GET() {
+  const admin = await requireAdminSession();
+  if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
+  return jsonOk({ ok: true, partners: listPartners() });
+}
+
+export async function POST(request: Request) {
+  if (!assertSameOrigin(request)) return jsonError("허용되지 않은 요청입니다.", 403);
+  const admin = await requireAdminSession();
+  if (!admin) return jsonError("관리자 로그인이 필요합니다.", 401);
+
+  const parsed = partnerCreateSchema.safeParse(await readJson(request));
+  if (!parsed.success) return jsonError(firstZodError(parsed.error));
+
+  const partner = createPartner(parsed.data.name, parsed.data.code);
+  return jsonOk({ ok: true, partner });
+}

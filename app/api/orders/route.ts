@@ -1,0 +1,47 @@
+import { findOpenOrder, insertOrder, listPartnerOrders, replaceOrder } from "@/lib/db";
+import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
+import { notifyOrderEvent } from "@/lib/notify";
+import { resolveOrderItems } from "@/lib/orders";
+import { requirePartnerSession } from "@/lib/session";
+import { firstZodError, orderWriteSchema } from "@/lib/validations";
+
+export async function GET() {
+  const auth = await requirePartnerSession();
+  if (!auth) return jsonError("로그인이 필요합니다.", 401);
+  return jsonOk({ ok: true, orders: listPartnerOrders(auth.partner.id) });
+}
+
+export async function POST(request: Request) {
+  const limited = rateLimitOrReject(request, "order-write", 40, 10 * 60 * 1000);
+  if (limited) return limited;
+  if (!assertSameOrigin(request)) return jsonError("허용되지 않은 요청입니다.", 403);
+
+  const auth = await requirePartnerSession();
+  if (!auth) return jsonError("로그인이 필요합니다.", 401);
+
+  const parsed = orderWriteSchema.safeParse(await readJson(request));
+  if (!parsed.success) return jsonError(firstZodError(parsed.error));
+
+  const resolved = resolveOrderItems(parsed.data.items);
+  if (!resolved.ok) return jsonError(resolved.message);
+
+  const existing = findOpenOrder(auth.partner.id, parsed.data.deliveryDate);
+  const payload = {
+    deliveryDate: parsed.data.deliveryDate,
+    note: parsed.data.note ?? "",
+    cakePans: resolved.totals.cakePans,
+    cookieCount: resolved.totals.cookieCount,
+    supplyAmount: resolved.totals.supplyAmount,
+    vatAmount: resolved.totals.vatAmount,
+    grandTotal: resolved.totals.grandTotal,
+    items: resolved.lines,
+  };
+
+  const order = existing
+    ? replaceOrder(existing.id, payload)
+    : insertOrder({ partnerId: auth.partner.id, ...payload });
+
+  notifyOrderEvent(existing ? "order_updated" : "order_created", order);
+
+  return jsonOk({ ok: true, order, updated: Boolean(existing) });
+}

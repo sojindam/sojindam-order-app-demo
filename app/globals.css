@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-pretendard), "Pretendard", "Noto Sans KR", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --color-cream: #f7f0e6;
+  --color-paper: #fffbf6;
+  --color-espresso: #2c2118;
+  --color-cocoa: #5c4033;
+  --color-muted: #7a6558;
+  --color-amber: #c4783a;
+  --color-amber-dark: #a8622c;
+  --color-strawberry: #c45c5c;
+  --color-sage: #5f7a52;
+  --color-line: #eadfce;
+  --color-soldout: #b7a89c;
+  --radius-card: 20px;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background:
+      radial-gradient(circle at top, #fff8ee 0%, #f7f0e6 42%, #f3e6d4 100%);
+    color: var(--color-espresso);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    line-height: 1.6;
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-bottom {
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
