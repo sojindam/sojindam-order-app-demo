@@ -3,7 +3,7 @@ import { accessSync, constants, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hashSecret, randomId, randomSecret } from "@/lib/crypto";
+import { hashSecret, randomId, randomSecret, verifySecret } from "@/lib/crypto";
 import { DEFAULT_ADMIN_PIN, SEED_MENU, SEED_PARTNERS } from "@/lib/seed";
 import type {
   DailySummary,
@@ -70,9 +70,11 @@ function asMenuItem(row: Record<string, SqlValue>): MenuItem {
 }
 
 function asPartner(row: Record<string, SqlValue>): PartnerRecord {
+  const code = row.code == null || row.code === "" ? null : String(row.code);
   return {
     id: String(row.id),
     name: String(row.name),
+    code,
     active: Number(row.active) === 1,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -182,6 +184,11 @@ function migrate(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_created ON webhook_deliveries(created_at DESC);
   `);
+
+  const partnerColumns = db.prepare("PRAGMA table_info(partners)").all() as Array<{ name: string }>;
+  if (!partnerColumns.some((column) => column.name === "code")) {
+    db.exec("ALTER TABLE partners ADD COLUMN code TEXT");
+  }
 }
 
 function getSetting(db: DatabaseSync, key: string): string | null {
@@ -235,13 +242,30 @@ function seedIfNeeded(db: DatabaseSync) {
   const partnerCount = db.prepare("SELECT COUNT(*) AS count FROM partners").get() as { count: number };
   if (Number(partnerCount.count) === 0) {
     const insert = db.prepare(`
-      INSERT INTO partners (id, name, code_salt, code_hash, active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 1, ?, ?)
+      INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 1, ?, ?)
     `);
     const stamp = nowIso();
     for (const partner of SEED_PARTNERS) {
       const hashed = hashSecret(partner.code);
-      insert.run(randomId(), partner.name, hashed.salt, hashed.hash, stamp, stamp);
+      insert.run(randomId(), partner.name, partner.code, hashed.salt, hashed.hash, stamp, stamp);
+    }
+  }
+
+  backfillPartnerCodes(db);
+}
+
+function backfillPartnerCodes(db: DatabaseSync) {
+  const rows = db
+    .prepare("SELECT id, name, code, code_salt, code_hash FROM partners")
+    .all() as Array<{ id: string; name: string; code: string | null; code_salt: string; code_hash: string }>;
+  const update = db.prepare("UPDATE partners SET code = ? WHERE id = ?");
+  for (const row of rows) {
+    if (row.code) continue;
+    const seed = SEED_PARTNERS.find((partner) => partner.name === row.name);
+    if (!seed) continue;
+    if (verifySecret(seed.code, row.code_salt, row.code_hash)) {
+      update.run(seed.code, row.id);
     }
   }
 }
@@ -298,7 +322,7 @@ export function listPublicPartners(): PublicPartner[] {
 export function listPartners(): PartnerRecord[] {
   return (
     getDb()
-      .prepare("SELECT id, name, active, created_at, updated_at FROM partners ORDER BY name COLLATE NOCASE")
+      .prepare("SELECT id, name, code, active, created_at, updated_at FROM partners ORDER BY name COLLATE NOCASE")
       .all() as Array<Record<string, SqlValue>>
   ).map(asPartner);
 }
@@ -328,7 +352,7 @@ export function findPartnerByCode(code: string, verify: (salt: string, hash: str
 
 export function getPartner(partnerId: string): PartnerRecord | null {
   const row = getDb()
-    .prepare("SELECT id, name, active, created_at, updated_at FROM partners WHERE id = ?")
+    .prepare("SELECT id, name, code, active, created_at, updated_at FROM partners WHERE id = ?")
     .get(partnerId) as Record<string, SqlValue> | undefined;
   return row ? asPartner(row) : null;
 }
@@ -339,10 +363,10 @@ export function createPartner(name: string, code: string): PartnerRecord {
   const stamp = nowIso();
   getDb()
     .prepare(
-      `INSERT INTO partners (id, name, code_salt, code_hash, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?)`,
+      `INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
     )
-    .run(id, name, hashed.salt, hashed.hash, stamp, stamp);
+    .run(id, name, code, hashed.salt, hashed.hash, stamp, stamp);
   return getPartner(id)!;
 }
 
@@ -358,11 +382,12 @@ export function updatePartner(
     getDb()
       .prepare(
         `UPDATE partners
-         SET name = ?, code_salt = ?, code_hash = ?, active = ?, updated_at = ?
+         SET name = ?, code = ?, code_salt = ?, code_hash = ?, active = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
         patch.name ?? current.name,
+        patch.code,
         hashed.salt,
         hashed.hash,
         patch.active === undefined ? (current.active ? 1 : 0) : patch.active ? 1 : 0,

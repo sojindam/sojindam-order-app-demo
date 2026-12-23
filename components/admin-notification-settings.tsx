@@ -94,8 +94,8 @@ export function AdminNotificationSettings({
   }
 
   return (
-    <section className="mt-5 space-y-4">
-      <form onSubmit={save} className="space-y-4 rounded-[24px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4">
+    <section className="space-y-4">
+      <form onSubmit={save} className="space-y-4 card-surface p-4">
         <div>
           <h2 className="text-lg font-bold">즉시 알림 설정</h2>
           <p className="mt-1 text-sm text-[var(--color-cocoa)]">
@@ -108,7 +108,7 @@ export function AdminNotificationSettings({
             value={webhookUrl}
             onChange={(event) => setWebhookUrl(event.target.value)}
             placeholder="https://"
-            className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line)] bg-white px-3 text-base"
+            className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-3 text-base"
           />
         </label>
         <label className="block text-sm font-semibold">
@@ -117,7 +117,7 @@ export function AdminNotificationSettings({
             value={webhookSecret}
             onChange={(event) => setWebhookSecret(event.target.value)}
             placeholder={settings?.webhookSecretSet ? "바꾸려면 새 시크릿 입력" : "선택 입력"}
-            className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line)] bg-white px-3 text-base"
+            className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-3 text-base"
           />
         </label>
         <div className="space-y-2 text-sm">
@@ -149,7 +149,7 @@ export function AdminNotificationSettings({
         {testResult ? <p className="text-sm font-medium">{testResult}</p> : null}
       </form>
 
-      <div className="rounded-[24px] border border-[var(--color-line)] bg-white p-4">
+      <div className="card-surface bg-white p-4">
         <h3 className="font-bold">최근 웹훅 전송 기록</h3>
         {deliveries.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--color-cocoa)]">아직 전송 기록이 없습니다.</p>

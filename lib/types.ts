@@ -25,6 +25,7 @@ export type PublicPartner = {
 export type PartnerRecord = {
   id: string;
   name: string;
+  code: string | null;
   active: boolean;
   createdAt: string;
   updatedAt: string;

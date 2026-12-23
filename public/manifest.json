@@ -3,9 +3,10 @@
   "short_name": "소진담 발주",
   "description": "소진담 서산점 케이크·쿠키 도매 발주",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#f7f0e6",
-  "theme_color": "#c4783a",
+  "background_color": "#f6efe4",
+  "theme_color": "#f6efe4",
   "lang": "ko",
   "icons": [
     {
@@ -19,12 +20,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
-    },
-    {
-      "src": "/icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
   ]
 }

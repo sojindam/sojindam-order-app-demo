@@ -8,7 +8,7 @@ export default function ErrorPage({ retry }: { error: Error & { digest?: string 
       <button
         type="button"
         onClick={() => retry()}
-        className="mt-6 min-h-12 rounded-2xl bg-[var(--color-amber)] px-5 text-sm font-semibold text-white"
+        className="pressable mt-6 min-h-12 rounded-2xl bg-[var(--color-amber)] px-5 text-sm font-semibold text-white"
       >
         다시 시도
       </button>
