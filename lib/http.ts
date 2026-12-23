@@ -2,12 +2,21 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { checkRateLimit, clientIp } from "@/lib/ratelimit";
 
+function noStoreHeaders(init?: HeadersInit) {
+  const headers = new Headers(init);
+  headers.set("Cache-Control", "no-store");
+  return headers;
+}
+
 export function jsonOk<T>(data: T, init?: ResponseInit) {
-  return NextResponse.json(data, init);
+  return NextResponse.json(data, { ...init, headers: noStoreHeaders(init?.headers) });
 }
 
 export function jsonError(message: string, status = 400, extra?: Record<string, unknown>) {
-  return NextResponse.json({ ok: false, message, ...extra }, { status });
+  return NextResponse.json(
+    { ok: false, message, ...extra },
+    { status, headers: noStoreHeaders() },
+  );
 }
 
 export async function rateLimitOrReject(

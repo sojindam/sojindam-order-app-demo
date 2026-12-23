@@ -225,4 +225,87 @@ const allowedCookie = await request("/api/orders", {
 assert(allowedCookie.response.ok, `cookie order should succeed after restock: ${allowedCookie.text}`);
 pass("sold-out toggle keeps item visible, blocks orders, and restock restores ordering");
 
+const unauthDelete = await request("/api/admin/partners/missing", { method: "DELETE" });
+assert(unauthDelete.response.status === 401, "unauthenticated partner delete should 401");
+pass("unauthenticated partner delete returns 401");
+
+const createdPartner = await request("/api/admin/partners", {
+  method: "POST",
+  cookie: adminCookie,
+  body: { name: "  삭제 테스트 카페  ", code: "9090" },
+});
+assert(createdPartner.response.ok, `partner create failed: ${createdPartner.text}`);
+assert(createdPartner.json.partner.name === "삭제 테스트 카페", "partner name should be trimmed");
+pass("admin can add a partner");
+
+const duplicateName = await request("/api/admin/partners", {
+  method: "POST",
+  cookie: adminCookie,
+  body: { name: "삭제 테스트 카페", code: "9091" },
+});
+assert(duplicateName.response.status === 409, "duplicate partner name should 409");
+assert(String(duplicateName.json?.message || "").includes("이름"), `duplicate name message: ${duplicateName.text}`);
+const duplicateCode = await request("/api/admin/partners", {
+  method: "POST",
+  cookie: adminCookie,
+  body: { name: "다른 테스트 카페", code: "9090" },
+});
+assert(duplicateCode.response.status === 409, "duplicate partner code should 409");
+assert(String(duplicateCode.json?.message || "").includes("코드"), `duplicate code message: ${duplicateCode.text}`);
+pass("duplicate partner name and code are rejected");
+
+const deletedPartner = await request(`/api/admin/partners/${createdPartner.json.partner.id}`, {
+  method: "DELETE",
+  cookie: adminCookie,
+});
+assert(deletedPartner.response.ok && deletedPartner.json.deleted === true, `partner delete failed: ${deletedPartner.text}`);
+const partnersAfterDelete = await request("/api/admin/partners", { cookie: adminCookie });
+assert(
+  !partnersAfterDelete.json.partners.some((item) => item.id === createdPartner.json.partner.id),
+  "deleted partner should leave the admin list",
+);
+const deletedLogin = await request("/api/auth/partner", {
+  method: "POST",
+  body: { code: "9090" },
+});
+assert(deletedLogin.response.status === 401, "deleted partner code should not log in");
+pass("deleted partner disappears and its code can no longer log in");
+
+const protectedPartner = await request("/api/admin/partners", {
+  method: "POST",
+  cookie: adminCookie,
+  body: { name: "주문 있는 테스트 카페", code: "9092" },
+});
+assert(protectedPartner.response.ok, `protected partner create failed: ${protectedPartner.text}`);
+const protectedLogin = await request("/api/auth/partner", {
+  method: "POST",
+  body: { partnerId: protectedPartner.json.partner.id, code: "9092" },
+});
+assert(protectedLogin.response.ok, `protected partner login failed: ${protectedLogin.text}`);
+const protectedOrder = await request("/api/orders", {
+  method: "POST",
+  cookie: protectedLogin.cookie,
+  body: {
+    deliveryDate: "2099-01-04",
+    items: [{ menuItemId: cookieItem.id, quantity: 1 }],
+  },
+});
+assert(protectedOrder.response.ok, `protected partner order failed: ${protectedOrder.text}`);
+const protectedDelete = await request(`/api/admin/partners/${protectedPartner.json.partner.id}`, {
+  method: "DELETE",
+  cookie: adminCookie,
+});
+assert(protectedDelete.response.ok, `partner with orders should be deactivated: ${protectedDelete.text}`);
+assert(protectedDelete.json.deleted === false && protectedDelete.json.deactivated === true, "order history should block hard delete");
+assert(String(protectedDelete.json.message || "").includes("비활성"), "deactivation message missing");
+const protectedAfter = await request("/api/admin/partners", { cookie: adminCookie });
+const protectedRow = protectedAfter.json.partners.find((item) => item.id === protectedPartner.json.partner.id);
+assert(protectedRow && protectedRow.active === false, "partner with orders should stay, inactive");
+const protectedLoginAfter = await request("/api/auth/partner", {
+  method: "POST",
+  body: { partnerId: protectedPartner.json.partner.id, code: "9092" },
+});
+assert(protectedLoginAfter.response.status === 401, "deactivated partner should not log in");
+pass("partner with orders is deactivated instead of deleted");
+
 console.log(`\n${results.length} checks passed`);

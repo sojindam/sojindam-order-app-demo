@@ -473,17 +473,57 @@ export async function getPartner(partnerId: string): Promise<PartnerRecord | nul
   return row ? asPartner(row) : null;
 }
 
+export async function findActivePartnerConflict(
+  name: string,
+  code: string,
+  excludeId?: string,
+): Promise<"name" | "code" | null> {
+  await ensureDb();
+  const trimmedName = name.trim();
+  const rows = await query("SELECT id, name, code FROM partners WHERE active = 1");
+  for (const row of rows) {
+    if (excludeId && String(row.id) === excludeId) continue;
+    if (String(row.name).trim() === trimmedName) return "name";
+    if (row.code != null && String(row.code) === code) return "code";
+  }
+  return null;
+}
+
 export async function createPartner(name: string, code: string): Promise<PartnerRecord> {
   await ensureDb();
+  const trimmedName = name.trim();
   const hashed = hashSecret(code);
   const id = randomId();
   const stamp = nowIso();
   await execute(
     `INSERT INTO partners (id, name, code, code_salt, code_hash, active, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-    [id, name, code, hashed.salt, hashed.hash, stamp, stamp],
+    [id, trimmedName, code, hashed.salt, hashed.hash, stamp, stamp],
   );
   return (await getPartner(id))!;
+}
+
+export async function deletePartner(
+  id: string,
+): Promise<{ status: "missing" } | { status: "deleted" } | { status: "deactivated"; partner: PartnerRecord }> {
+  const current = await getPartner(id);
+  if (!current) return { status: "missing" };
+
+  const order = await queryOne("SELECT id FROM orders WHERE partner_id = ? LIMIT 1", [id]);
+  if (order) {
+    await withTransaction(async (tx) => {
+      await tx.query("DELETE FROM sessions WHERE partner_id = ?", [id]);
+      await tx.query("UPDATE partners SET active = 0, updated_at = ? WHERE id = ?", [nowIso(), id]);
+    });
+    const partner = await getPartner(id);
+    return { status: "deactivated", partner: partner! };
+  }
+
+  await withTransaction(async (tx) => {
+    await tx.query("DELETE FROM sessions WHERE partner_id = ?", [id]);
+    await tx.query("DELETE FROM partners WHERE id = ?", [id]);
+  });
+  return { status: "deleted" };
 }
 
 export async function updatePartner(
