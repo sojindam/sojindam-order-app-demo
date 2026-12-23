@@ -34,6 +34,7 @@ export type MenuItem = {
   unit: MenuUnit;
   vatRate: number;
   available: boolean;
+  isSoldOut: boolean;
   sortOrder: number;
 };
 

@@ -187,9 +187,13 @@ pass("UTF-8 BOM CSV export");
 const soldOut = await request(`/api/admin/menu/${cookieItem.id}`, {
   method: "PATCH",
   cookie: adminCookie,
-  body: { available: false },
+  body: { isSoldOut: true },
 });
 assert(soldOut.response.ok, "sold out toggle failed");
+assert(soldOut.json.item.isSoldOut === true, "sold out flag missing from admin response");
+const partnerMenuAfterSoldOut = await request("/api/menu", { cookie: partnerCookie });
+const soldOutCookie = partnerMenuAfterSoldOut.json.items.find((item) => item.id === cookieItem.id);
+assert(soldOutCookie?.isSoldOut === true, "partner menu should still show sold-out cookie");
 const blockedCookie = await request("/api/orders", {
   method: "POST",
   cookie: partnerCookie,
@@ -199,11 +203,25 @@ const blockedCookie = await request("/api/orders", {
   },
 });
 assert(blockedCookie.response.status === 400, "sold out cookie should be rejected");
-await request(`/api/admin/menu/${cookieItem.id}`, {
+assert(
+  String(blockedCookie.json?.message || "").includes("쿠키"),
+  `sold out message should name the item: ${blockedCookie.text}`,
+);
+const restored = await request(`/api/admin/menu/${cookieItem.id}`, {
   method: "PATCH",
   cookie: adminCookie,
-  body: { available: true },
+  body: { isSoldOut: false },
 });
-pass("sold-out items cannot be ordered");
+assert(restored.response.ok && restored.json.item.isSoldOut === false, "sold out restore failed");
+const allowedCookie = await request("/api/orders", {
+  method: "POST",
+  cookie: partnerCookie,
+  body: {
+    deliveryDate: "2099-01-03",
+    items: [{ menuItemId: cookieItem.id, quantity: 1 }],
+  },
+});
+assert(allowedCookie.response.ok, `cookie order should succeed after restock: ${allowedCookie.text}`);
+pass("sold-out toggle keeps item visible, blocks orders, and restock restores ordering");
 
 console.log(`\n${results.length} checks passed`);

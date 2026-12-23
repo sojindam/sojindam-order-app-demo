@@ -65,6 +65,7 @@ function asMenuItem(row: Record<string, SqlValue>): MenuItem {
     unit: row.unit as MenuUnit,
     vatRate: Number(row.vat_rate),
     available: Number(row.available) === 1,
+    isSoldOut: Number(row.sold_out ?? 0) === 1,
     sortOrder: Number(row.sort_order),
   };
 }
@@ -89,6 +90,7 @@ function openDatabase(): DatabaseSync {
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA busy_timeout = 5000;");
   migrate(db);
+  migrateSoldOutColumn(db);
   seedIfNeeded(db);
   migrateMenuCategories(db);
   dedupeStrawberryNutella(db);
@@ -121,6 +123,7 @@ function migrate(db: DatabaseSync) {
       unit TEXT NOT NULL,
       vat_rate REAL NOT NULL,
       available INTEGER NOT NULL DEFAULT 1,
+      sold_out INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -227,6 +230,20 @@ function dedupeStrawberryNutella(db: DatabaseSync) {
     return;
   }
   db.prepare("DELETE FROM menu_items WHERE id = ?").run(choco.id);
+}
+
+function migrateSoldOutColumn(db: DatabaseSync) {
+  const columns = db.prepare("PRAGMA table_info(menu_items)").all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === "sold_out")) return;
+
+  db.exec("ALTER TABLE menu_items ADD COLUMN sold_out INTEGER NOT NULL DEFAULT 0");
+  // Previous admin toggle used available=0 as 품절 and hid the item.
+  // Keep hidden duplicates hidden, and convert other unavailable rows into visible sold-out items.
+  db.prepare(
+    `UPDATE menu_items
+     SET sold_out = 1, available = 1, updated_at = ?
+     WHERE available = 0 AND name != ?`,
+  ).run(nowIso(), "초코생딸기");
 }
 
 function ensureCatalogMenu(db: DatabaseSync) {
@@ -475,8 +492,8 @@ export function updatePartner(
   return getPartner(id);
 }
 
-export function listMenu(includeUnavailable = false): MenuItem[] {
-  const sql = includeUnavailable
+export function listMenu(includeHidden = false): MenuItem[] {
+  const sql = includeHidden
     ? "SELECT * FROM menu_items ORDER BY sort_order, name"
     : "SELECT * FROM menu_items WHERE available = 1 ORDER BY sort_order, name";
   return (getDb().prepare(sql).all() as Array<Record<string, SqlValue>>).map(asMenuItem);
@@ -496,6 +513,7 @@ export function createMenuItem(input: {
   unit: MenuUnit;
   vatRate: number;
   available: boolean;
+  isSoldOut?: boolean;
 }): MenuItem {
   const id = randomId();
   const stamp = nowIso();
@@ -505,8 +523,8 @@ export function createMenuItem(input: {
   getDb()
     .prepare(
       `INSERT INTO menu_items
-        (id, name, category, unit_price, unit, vat_rate, available, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -516,6 +534,7 @@ export function createMenuItem(input: {
       input.unit,
       input.vatRate,
       input.available ? 1 : 0,
+      input.isSoldOut ? 1 : 0,
       Number(maxSort.max) + 1,
       stamp,
       stamp,
@@ -532,6 +551,7 @@ export function updateMenuItem(
     unit: MenuUnit;
     vatRate: number;
     available: boolean;
+    isSoldOut: boolean;
     sortOrder: number;
   }>,
 ): MenuItem | null {
@@ -540,7 +560,7 @@ export function updateMenuItem(
   getDb()
     .prepare(
       `UPDATE menu_items
-       SET name = ?, category = ?, unit_price = ?, unit = ?, vat_rate = ?, available = ?, sort_order = ?, updated_at = ?
+       SET name = ?, category = ?, unit_price = ?, unit = ?, vat_rate = ?, available = ?, sold_out = ?, sort_order = ?, updated_at = ?
        WHERE id = ?`,
     )
     .run(
@@ -550,6 +570,7 @@ export function updateMenuItem(
       patch.unit ?? current.unit,
       patch.vatRate ?? current.vatRate,
       (patch.available ?? current.available) ? 1 : 0,
+      (patch.isSoldOut ?? current.isSoldOut) ? 1 : 0,
       patch.sortOrder ?? current.sortOrder,
       nowIso(),
       id,

@@ -42,6 +42,7 @@ export const menuCreateSchema = z.object({
   unit: z.enum(["판", "개"]),
   vatRate: z.union([z.literal(0), z.literal(0.1)]),
   available: z.boolean().optional().default(true),
+  isSoldOut: z.boolean().optional().default(false),
 });
 
 export const menuUpdateSchema = z.object({
@@ -51,6 +52,7 @@ export const menuUpdateSchema = z.object({
   unit: z.enum(["판", "개"]).optional(),
   vatRate: z.union([z.literal(0), z.literal(0.1)]).optional(),
   available: z.boolean().optional(),
+  isSoldOut: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(9999).optional(),
 });
 

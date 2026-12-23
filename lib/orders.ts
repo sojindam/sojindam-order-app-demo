@@ -13,16 +13,25 @@ export function resolveOrderItems(
   }
 
   const selected: Array<{ menuItem: MenuItem; quantity: number }> = [];
+  const soldOutNames: string[] = [];
   for (const [menuItemId, quantity] of merged) {
     if (quantity <= 0) continue;
     const menuItem = getMenuItem(menuItemId);
-    if (!menuItem) {
+    if (!menuItem || !menuItem.available) {
       return { ok: false, message: "메뉴에 없는 품목이 있습니다." };
     }
-    if (!menuItem.available && !options?.allowUnavailable) {
-      return { ok: false, message: `${menuItem.name}은(는) 현재 품절입니다.` };
+    if (menuItem.isSoldOut && !options?.allowUnavailable) {
+      soldOutNames.push(menuItem.name);
+      continue;
     }
     selected.push({ menuItem, quantity });
+  }
+
+  if (soldOutNames.length > 0) {
+    return {
+      ok: false,
+      message: `현재 품절된 메뉴가 포함되어 발주할 수 없습니다: ${soldOutNames.join(", ")}`,
+    };
   }
 
   if (selected.length === 0) {

@@ -33,6 +33,7 @@ export function AdminApp() {
   const [settlement, setSettlement] = useState<MonthlySettlement | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [partners, setPartners] = useState<PartnerRecord[]>([]);
+  const [soldOutOnly, setSoldOutOnly] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [kpiFlash, setKpiFlash] = useState(false);
@@ -347,7 +348,16 @@ export function AdminApp() {
               </button>
             ))}
           </div>
-          {manageTab === "menu" ? <MenuManager menu={menu} onReload={loadMenu} onError={setError} onNotice={setNotice} /> : null}
+          {manageTab === "menu" ? (
+            <MenuManager
+              menu={menu}
+              soldOutOnly={soldOutOnly}
+              onSoldOutOnly={setSoldOutOnly}
+              onReload={loadMenu}
+              onError={setError}
+              onNotice={setNotice}
+            />
+          ) : null}
           {manageTab === "partners" ? (
             <PartnerManager
               partners={partners}
@@ -477,21 +487,28 @@ function EmptyState({ title, body }: { title: string; body: string }) {
 
 function MenuManager({
   menu,
+  soldOutOnly,
+  onSoldOutOnly,
   onReload,
   onError,
   onNotice,
 }: {
   menu: MenuItem[];
+  soldOutOnly: boolean;
+  onSoldOutOnly: (value: boolean) => void;
   onReload: () => Promise<void>;
   onError: (value: string) => void;
   onNotice: (value: string) => void;
 }) {
+  const soldOutCount = menu.filter((item) => item.isSoldOut).length;
+  const visibleMenu = soldOutOnly ? menu.filter((item) => item.isSoldOut) : menu;
+
   async function save(item: MenuItem, patch: Partial<MenuItem>) {
     onError("");
     try {
       await api(`/api/admin/menu/${item.id}`, { method: "PATCH", body: JSON.stringify(patch) });
       await onReload();
-      onNotice("메뉴를 저장했습니다.");
+      onNotice(patch.isSoldOut === undefined ? "메뉴를 저장했습니다." : patch.isSoldOut ? `${item.name}을(를) 품절 처리했습니다.` : `${item.name}을(를) 판매중으로 바꿨습니다.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : "저장하지 못했습니다.");
     }
@@ -541,14 +558,35 @@ function MenuManager({
           메뉴 추가
         </button>
       </form>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold">품절 {soldOutCount}종</p>
+        <button
+          type="button"
+          aria-pressed={soldOutOnly}
+          onClick={() => onSoldOutOnly(!soldOutOnly)}
+          className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
+            soldOutOnly ? "bg-[var(--color-espresso)] text-white" : "bg-white"
+          }`}
+        >
+          품절만 보기
+        </button>
+      </div>
+      {visibleMenu.length === 0 ? (
+        <p className="text-sm text-[var(--color-cocoa)]">품절된 메뉴가 없습니다.</p>
+      ) : null}
       <ul className="space-y-3">
-        {menu.map((item) => (
-          <li key={item.id} className="card-surface bg-white p-4">
+        {visibleMenu.map((item) => (
+          <li key={item.id} className={`card-surface p-4 ${item.isSoldOut ? "bg-[#fff1ee]" : "bg-white"}`}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <CakeThumb category={item.category} name={item.name} />
                 <div>
-                  <p className="font-semibold">{item.name}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold">{item.name}</p>
+                    {item.isSoldOut ? (
+                      <span className="rounded-full bg-[#f3e4e4] px-2 py-0.5 text-xs font-bold text-[var(--color-strawberry)]">품절</span>
+                    ) : null}
+                  </div>
                   <p className="text-sm text-[var(--color-cocoa)]">
                     {item.category} · {item.unit} · 부가세 {item.vatRate === 0 ? "0%" : "10%"}
                   </p>
@@ -556,12 +594,13 @@ function MenuManager({
               </div>
               <button
                 type="button"
-                onClick={() => save(item, { available: !item.available })}
-                className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
-                  item.available ? "bg-[#e7f0e2] text-[var(--color-sage)]" : "bg-[#f3e4e4] text-[var(--color-strawberry)]"
+                aria-pressed={item.isSoldOut}
+                onClick={() => save(item, { isSoldOut: !item.isSoldOut })}
+                className={`min-h-12 min-w-[88px] rounded-full px-4 text-sm font-semibold ${
+                  item.isSoldOut ? "bg-[#f3e4e4] text-[var(--color-strawberry)]" : "bg-[#e7f0e2] text-[var(--color-sage)]"
                 }`}
               >
-                {item.available ? "판매중" : "품절"}
+                {item.isSoldOut ? "품절" : "판매중"}
               </button>
             </div>
             <div className="mt-3 flex gap-2">

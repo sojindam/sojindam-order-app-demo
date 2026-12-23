@@ -108,7 +108,22 @@ export function OrderApp() {
   });
   const selectedCount = totals.cakePans + totals.cookieCount;
 
+  async function reloadMenu() {
+    const menuData = await api<{ items: MenuItem[] }>("/api/menu");
+    setMenu(menuData.items);
+    setQuantities((current) => {
+      const next = { ...current };
+      for (const item of menuData.items) {
+        if (item.isSoldOut) delete next[item.id];
+      }
+      return next;
+    });
+    return menuData.items;
+  }
+
   function changeQty(id: string, delta: number) {
+    const menuItem = menu.find((item) => item.id === id);
+    if (menuItem?.isSoldOut) return;
     setQuantities((current) => {
       const next = Math.max(0, Math.min(200, (current[id] ?? 0) + delta));
       return { ...current, [id]: next };
@@ -118,13 +133,26 @@ export function OrderApp() {
   function reorderLast() {
     if (!lastOrder) return;
     const nextQty: Record<string, number> = {};
+    const skipped: string[] = [];
     for (const item of lastOrder.items) {
-      if (menu.some((menuItem) => menuItem.id === item.menuItemId)) {
-        nextQty[item.menuItemId] = item.quantity;
+      const menuItem = menu.find((entry) => entry.id === item.menuItemId);
+      if (!menuItem) continue;
+      if (menuItem.isSoldOut) {
+        skipped.push(menuItem.name);
+        continue;
       }
+      nextQty[item.menuItemId] = item.quantity;
+    }
+    if (Object.keys(nextQty).length === 0) {
+      showToast("이전 주문의 메뉴가 모두 품절이라 담지 않았습니다.");
+      return;
     }
     setQuantities(nextQty);
     setNote(lastOrder.note);
+    if (skipped.length > 0) {
+      showToast(`품절된 메뉴(${skipped.join(", ")})는 제외하고 담았습니다.`);
+      return;
+    }
     showToast("지난 주문 그대로 담았습니다.");
   }
 
@@ -148,7 +176,16 @@ export function OrderApp() {
       setCheckoutOpen(false);
       setReceipt(data.order);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "발주에 실패했습니다.");
+      const message = err instanceof Error ? err.message : "발주에 실패했습니다.";
+      setError(message);
+      if (message.includes("품절")) {
+        try {
+          await reloadMenu();
+          showToast(message);
+        } catch {
+          // Keep the original order error if the menu refresh fails.
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -300,12 +337,18 @@ export function OrderApp() {
           <ul className="space-y-3">
             {filtered.map((item) => {
               const qty = quantities[item.id] ?? 0;
+              const soldOut = item.isSoldOut;
               return (
-                <li key={item.id} className="card-surface p-3.5">
+                <li key={item.id} className={`card-surface p-3.5 ${soldOut ? "opacity-60" : ""}`}>
                   <div className="flex items-center gap-3">
                     <CakeThumb category={item.category} name={item.name} />
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs text-[var(--color-muted)]">{item.category}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-xs text-[var(--color-muted)]">{item.category}</p>
+                        {soldOut ? (
+                          <span className="rounded-full bg-[#f3e4e4] px-2 py-0.5 text-xs font-bold text-[var(--color-strawberry)]">품절</span>
+                        ) : null}
+                      </div>
                       <h2 className="truncate text-base font-semibold">{item.name}</h2>
                       <p className="tabular text-sm text-[var(--color-cocoa)]">
                         {formatKRW(item.unitPrice)} / {item.unit}
@@ -316,17 +359,19 @@ export function OrderApp() {
                       <button
                         type="button"
                         aria-label={`${item.name} 수량 줄이기`}
+                        disabled={soldOut}
                         onClick={() => changeQty(item.id, -1)}
-                        className="pressable flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--color-line)] bg-white text-2xl"
+                        className="pressable flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--color-line)] bg-white text-2xl disabled:opacity-40"
                       >
                         −
                       </button>
-                      <span className="w-7 text-center text-lg font-bold tabular">{qty}</span>
+                      <span className="w-7 text-center text-lg font-bold tabular">{soldOut ? 0 : qty}</span>
                       <button
                         type="button"
                         aria-label={`${item.name} 수량 늘리기`}
+                        disabled={soldOut}
                         onClick={() => changeQty(item.id, 1)}
-                        className="pressable flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-amber)] text-2xl text-white"
+                        className="pressable flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-amber)] text-2xl text-white disabled:opacity-40"
                       >
                         +
                       </button>
