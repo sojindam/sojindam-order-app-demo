@@ -4,8 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { PartnerNav } from "@/components/partner-nav";
 import { api } from "@/lib/client";
-import { currentMonthSeoul, formatKRW } from "@/lib/format";
-import type { OrderRecord } from "@/lib/types";
+import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatOrderItemSummary, sortOrderItems } from "@/lib/format";
+import type { OrderRecord, SettlementItemRow } from "@/lib/types";
 
 export function OrderSummary() {
   const router = useRouter();
@@ -37,8 +37,36 @@ export function OrderSummary() {
     };
   }, [router]);
 
+  const monthOrders = useMemo(
+    () =>
+      orders
+        .filter((order) => order.status !== "취소" && order.deliveryDate.startsWith(month))
+        .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || a.createdAt.localeCompare(b.createdAt)),
+    [month, orders],
+  );
+
+  const itemTotals = useMemo(() => {
+    const map = new Map<string, SettlementItemRow>();
+    for (const order of monthOrders) {
+      for (const item of order.items) {
+        const current = map.get(item.menuItemId) ?? {
+          menuItemId: item.menuItemId,
+          name: item.name,
+          category: item.category,
+          unit: item.unit,
+          quantity: 0,
+          lineTotal: 0,
+        };
+        current.quantity += item.quantity;
+        current.lineTotal += item.lineTotal;
+        map.set(item.menuItemId, current);
+      }
+    }
+    return sortOrderItems([...map.values()]);
+  }, [monthOrders]);
+
   const monthly = useMemo(() => {
-    const rows = orders.filter((order) => order.status !== "취소" && order.deliveryDate.startsWith(month));
+    const rows = monthOrders;
     return rows.reduce(
       (acc, order) => {
         acc.orderCount += 1;
@@ -51,7 +79,7 @@ export function OrderSummary() {
       },
       { orderCount: 0, cakePans: 0, cookieCount: 0, supplyAmount: 0, vatAmount: 0, grandTotal: 0 },
     );
-  }, [month, orders]);
+  }, [monthOrders]);
 
   return (
     <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-5 pb-28">
@@ -96,6 +124,54 @@ export function OrderSummary() {
           </dl>
         </section>
       )}
+
+      {!loading ? (
+        <>
+          <section className="card-surface mt-4 p-5">
+            <h2 className="text-lg font-bold">품목별 합계</h2>
+            {itemTotals.length === 0 ? (
+              <p className="mt-3 text-sm text-[var(--color-cocoa)]">이 달에 집계할 품목이 없습니다.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-[var(--color-line)]">
+                {itemTotals.map((item) => (
+                  <li key={item.menuItemId} className="flex items-start justify-between gap-3 py-3 text-sm">
+                    <div>
+                      <p className="font-medium">{item.name}</p>
+                      <p className="text-xs text-[var(--color-muted)]">{item.category}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="tabular font-semibold">
+                        {item.quantity}
+                        {item.unit}
+                      </p>
+                      <p className="tabular text-[var(--color-cocoa)]">{formatKRW(item.lineTotal)}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card-surface mt-4 p-5">
+            <h2 className="text-lg font-bold">일자별 주문 내역</h2>
+            {monthOrders.length === 0 ? (
+              <p className="mt-3 text-sm text-[var(--color-cocoa)]">이 달에 넣은 발주가 없습니다.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-[var(--color-line)]">
+                {monthOrders.map((order) => (
+                  <li key={order.id} className="py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-medium">{formatDeliveryDate(order.deliveryDate)}</p>
+                      <p className="tabular font-bold">{formatKRW(order.grandTotal)}</p>
+                    </div>
+                    <p className="mt-1 text-sm text-[var(--color-cocoa)]">{formatOrderItemSummary(order.items)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      ) : null}
       <PartnerNav />
     </main>
   );

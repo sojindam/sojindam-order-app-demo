@@ -29,9 +29,11 @@ import type {
   PublicPartner,
   SessionPayload,
   SessionRole,
+  SettlementItemRow,
   SettlementRow,
   WebhookDeliveryLog,
 } from "@/lib/types";
+import { sortOrderItems } from "@/lib/format";
 
 function nowIso() {
   return new Date().toISOString();
@@ -825,6 +827,27 @@ export async function replaceOrder(
   return (await getOrder(orderId))!;
 }
 
+export async function deleteCanceledOrder(
+  id: string,
+  partnerId?: string,
+): Promise<"deleted" | "missing" | "not_canceled"> {
+  await ensureDb();
+  const row = await queryOne("SELECT id, partner_id, status FROM orders WHERE id = ?", [id]);
+  if (!row) return "missing";
+  if (partnerId && String(row.partner_id) !== partnerId) return "missing";
+  if (String(row.status) !== "취소") return "not_canceled";
+
+  await withTransaction(async (tx) => {
+    await tx.query("DELETE FROM order_items WHERE order_id = ?", [id]);
+    if (partnerId) {
+      await tx.query("DELETE FROM orders WHERE id = ? AND partner_id = ? AND status = '취소'", [id, partnerId]);
+    } else {
+      await tx.query("DELETE FROM orders WHERE id = ? AND status = '취소'", [id]);
+    }
+  });
+  return "deleted";
+}
+
 export async function updateOrderStatus(orderId: string, status: OrderStatus): Promise<OrderRecord | null> {
   const current = await getOrder(orderId);
   if (!current) return null;
@@ -887,6 +910,44 @@ export async function getMonthlySettlement(month: string): Promise<MonthlySettle
     [start, end],
   );
 
+  const itemRows = await query(
+    `SELECT
+       orders.partner_id AS partner_id,
+       order_items.menu_item_id AS menu_item_id,
+       order_items.name AS name,
+       order_items.category AS category,
+       order_items.unit AS unit,
+       SUM(order_items.quantity) AS quantity,
+       SUM(order_items.line_total) AS line_total
+     FROM order_items
+     JOIN orders ON orders.id = order_items.order_id
+     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
+     GROUP BY orders.partner_id, order_items.menu_item_id, order_items.name, order_items.category, order_items.unit`,
+    [start, end],
+  );
+
+  const itemsByPartner = new Map<string, SettlementItemRow[]>();
+  const itemTotalMap = new Map<string, SettlementItemRow>();
+  for (const row of itemRows) {
+    const item: SettlementItemRow = {
+      menuItemId: String(row.menu_item_id),
+      name: String(row.name),
+      category: String(row.category),
+      unit: row.unit as MenuUnit,
+      quantity: Number(row.quantity),
+      lineTotal: Number(row.line_total),
+    };
+    const partnerId = String(row.partner_id);
+    const partnerItems = itemsByPartner.get(partnerId) ?? [];
+    partnerItems.push(item);
+    itemsByPartner.set(partnerId, partnerItems);
+
+    const total = itemTotalMap.get(item.menuItemId) ?? { ...item, quantity: 0, lineTotal: 0 };
+    total.quantity += item.quantity;
+    total.lineTotal += item.lineTotal;
+    itemTotalMap.set(item.menuItemId, total);
+  }
+
   const mapped: SettlementRow[] = rows.map((row) => ({
     partnerId: String(row.partner_id),
     partnerName: String(row.partner_name),
@@ -896,6 +957,7 @@ export async function getMonthlySettlement(month: string): Promise<MonthlySettle
     supplyAmount: Number(row.supply_amount),
     vatAmount: Number(row.vat_amount),
     grandTotal: Number(row.grand_total),
+    items: sortOrderItems(itemsByPartner.get(String(row.partner_id)) ?? []),
   }));
 
   const totals = mapped.reduce(
@@ -911,7 +973,7 @@ export async function getMonthlySettlement(month: string): Promise<MonthlySettle
     { orderCount: 0, cakePans: 0, cookieCount: 0, supplyAmount: 0, vatAmount: 0, grandTotal: 0 },
   );
 
-  return { month, rows: mapped, totals };
+  return { month, rows: mapped, totals, itemTotals: sortOrderItems([...itemTotalMap.values()]) };
 }
 
 export async function listSettlementDetails(month: string) {

@@ -96,6 +96,15 @@ export type DailySummary = {
   orders: OrderRecord[];
 };
 
+export type SettlementItemRow = {
+  menuItemId: string;
+  name: string;
+  category: string;
+  unit: MenuUnit;
+  quantity: number;
+  lineTotal: number;
+};
+
 export type SettlementRow = {
   partnerId: string;
   partnerName: string;
@@ -105,12 +114,14 @@ export type SettlementRow = {
   supplyAmount: number;
   vatAmount: number;
   grandTotal: number;
+  items: SettlementItemRow[];
 };
 
 export type MonthlySettlement = {
   month: string;
   rows: SettlementRow[];
-  totals: Omit<SettlementRow, "partnerId" | "partnerName">;
+  totals: Omit<SettlementRow, "partnerId" | "partnerName" | "items">;
+  itemTotals: SettlementItemRow[];
 };
 
 export type OrderNotifyEvent = "order_created" | "order_updated" | "order_canceled";
