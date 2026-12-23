@@ -84,7 +84,15 @@ const tiramisu1 = menu.json.items.find((item) => item.name === "티라미수 1�
 assert(strawberry?.unitPrice === 63000 && strawberry.unit === "판" && strawberry.vatRate === 0.1, "strawberry price/vat");
 assert(cookieItem?.unitPrice === 3500 && cookieItem.unit === "개" && cookieItem.vatRate === 0, "cookie price/vat");
 assert(tiramisu1?.unitPrice === 24000 && tiramisu1.unit === "판", "1호 cake counted as 판");
-pass("seeded menu prices and cookie VAT rule");
+const categories = [...new Set(menu.json.items.map((item) => item.category))].sort();
+assert(JSON.stringify(categories) === JSON.stringify(["1호", "딸기", "일반", "쿠키"].sort()), `unexpected categories: ${categories}`);
+const strawberryCakes = menu.json.items.filter((item) => item.category === "딸기").map((item) => item.name).sort();
+assert(
+  JSON.stringify(strawberryCakes) === JSON.stringify(["딸기 누텔라", "딸기 생크림", "딸기 티라미수", "딸기 퐁듀"].sort()),
+  `strawberry cakes: ${strawberryCakes}`,
+);
+assert(!menu.json.items.some((item) => item.name === "초코생딸기"), "duplicate 초코생딸기 should be gone");
+pass("seeded menu prices, cookie VAT rule, and simplified categories");
 
 const deliveryDate = tomorrowSeoul();
 const created = await request("/api/orders", {

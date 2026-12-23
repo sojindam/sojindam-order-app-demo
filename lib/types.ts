@@ -2,12 +2,7 @@ export type OrderStatus = "접수됨" | "확인완료" | "납품완료" | "취�
 
 export type MenuUnit = "판" | "개";
 
-export type MenuCategory =
-  | "시그니처 딸기"
-  | "프리미엄 홀케이크"
-  | "스탠다드 홀케이크"
-  | "1호 케이크"
-  | "쿠키";
+export type MenuCategory = "딸기" | "일반" | "1호" | "쿠키";
 
 export type SessionRole = "partner" | "admin";
 

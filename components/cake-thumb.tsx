@@ -1,13 +1,12 @@
 const PALETTE: Record<string, { plate: string; body: string; band: string; cream: string; accent: string }> = {
-  "시그니처 딸기": { plate: "#e8c9a4", body: "#fff6ee", band: "#e15b63", cream: "#ffe8e4", accent: "#c43a40" },
-  "프리미엄 홀케이크": { plate: "#d7b48a", body: "#fff8ef", band: "#6b3d2e", cream: "#f3e0c8", accent: "#c9843d" },
-  "스탠다드 홀케이크": { plate: "#e2c7a6", body: "#fffaf4", band: "#d9b07a", cream: "#fff1dc", accent: "#b86a2e" },
-  "1호 케이크": { plate: "#e8d0b4", body: "#fffaf4", band: "#c9a27a", cream: "#f8ead8", accent: "#8f4f1d" },
+  딸기: { plate: "#e8c9a4", body: "#fff6ee", band: "#e15b63", cream: "#ffe8e4", accent: "#c43a40" },
+  일반: { plate: "#e2c7a6", body: "#fffaf4", band: "#d9b07a", cream: "#fff1dc", accent: "#b86a2e" },
+  "1호": { plate: "#e8d0b4", body: "#fffaf4", band: "#c9a27a", cream: "#f8ead8", accent: "#8f4f1d" },
   쿠키: { plate: "#e6cba8", body: "#e8b56a", band: "#c9843d", cream: "#f3d7a4", accent: "#8f4f1d" },
 };
 
 export function CakeThumb({ category, name }: { category: string; name: string }) {
-  const colors = PALETTE[category] ?? PALETTE["스탠다드 홀케이크"];
+  const colors = PALETTE[category] ?? PALETTE["일반"];
   const cookie = category === "쿠키" || name === "쿠키";
 
   return (
@@ -31,7 +30,7 @@ export function CakeThumb({ category, name }: { category: string; name: string }
           <rect x="14" y="31" width="28" height="4.5" fill={colors.band} />
           <path d="M13 24c4-6 26-6 30 0v2H13z" fill={colors.cream} />
           <circle cx="28" cy="18.5" r="4.4" fill={colors.accent} />
-          {category === "시그니처 딸기" ? <ellipse cx="28" cy="14.4" rx="2.2" ry="1.4" fill="#4f7a3e" /> : null}
+          {category === "딸기" ? <ellipse cx="28" cy="14.4" rx="2.2" ry="1.4" fill="#4f7a3e" /> : null}
         </svg>
       )}
     </span>

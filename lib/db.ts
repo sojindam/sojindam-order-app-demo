@@ -189,6 +189,43 @@ function migrate(db: DatabaseSync) {
   if (!partnerColumns.some((column) => column.name === "code")) {
     db.exec("ALTER TABLE partners ADD COLUMN code TEXT");
   }
+
+  migrateMenuCategories(db);
+  dedupeStrawberryNutella(db);
+}
+
+const CATEGORY_RENAMES: Array<[string, string]> = [
+  ["시그니처 딸기", "딸기"],
+  ["프리미엄 홀케이크", "일반"],
+  ["프리미엄", "일반"],
+  ["스탠다드 홀케이크", "일반"],
+  ["스탠다드", "일반"],
+  ["1호 케이크", "1호"],
+];
+
+function migrateMenuCategories(db: DatabaseSync) {
+  const updateMenu = db.prepare("UPDATE menu_items SET category = ?, updated_at = ? WHERE category = ?");
+  const updateOrderItems = db.prepare("UPDATE order_items SET category = ? WHERE category = ?");
+  const stamp = nowIso();
+  for (const [from, to] of CATEGORY_RENAMES) {
+    updateMenu.run(to, stamp, from);
+    updateOrderItems.run(to, from);
+  }
+}
+
+function dedupeStrawberryNutella(db: DatabaseSync) {
+  const nutella = db.prepare("SELECT id FROM menu_items WHERE name = ?").get("딸기 누텔라") as { id: string } | undefined;
+  const choco = db.prepare("SELECT id FROM menu_items WHERE name = ?").get("초코생딸기") as { id: string } | undefined;
+  if (!nutella || !choco) return;
+
+  const referenced = db.prepare("SELECT 1 AS found FROM order_items WHERE menu_item_id = ? LIMIT 1").get(choco.id) as
+    | { found: number }
+    | undefined;
+  if (referenced) {
+    db.prepare("UPDATE menu_items SET available = 0, updated_at = ? WHERE id = ?").run(nowIso(), choco.id);
+    return;
+  }
+  db.prepare("DELETE FROM menu_items WHERE id = ?").run(choco.id);
 }
 
 function getSetting(db: DatabaseSync, key: string): string | null {

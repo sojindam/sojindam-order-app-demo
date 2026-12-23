@@ -21,11 +21,7 @@ type SessionPartner = { id: string; name: string };
 
 const FILTERS = [
   { id: "전체", label: "전체" },
-  { id: "시그니처 딸기", label: "시그니처 딸기" },
-  { id: "프리미엄 홀케이크", label: "프리미엄" },
-  { id: "스탠다드 홀케이크", label: "스탠다드" },
-  { id: "1호 케이크", label: "1호" },
-  { id: "쿠키", label: "쿠키" },
+  ...MENU_CATEGORIES.map((category) => ({ id: category, label: category })),
 ] as const;
 
 export function OrderApp() {

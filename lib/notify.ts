@@ -100,7 +100,7 @@ export function sampleTestPayload(): OrderNotifyPayload {
       {
         menuItemId: "sample-1",
         name: "딸기 생크림",
-        category: "시그니처 딸기",
+        category: "딸기",
         unitPrice: 63000,
         unit: "판",
         vatRate: 0.1,
@@ -112,7 +112,7 @@ export function sampleTestPayload(): OrderNotifyPayload {
       {
         menuItemId: "sample-2",
         name: "티라미수 1호",
-        category: "1호 케이크",
+        category: "1호",
         unitPrice: 24000,
         unit: "판",
         vatRate: 0.1,

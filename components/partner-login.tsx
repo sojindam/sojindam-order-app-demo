@@ -54,7 +54,7 @@ export function PartnerLogin() {
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 py-8 safe-bottom">
       <div className="mb-7">
         <div className="mb-4">
-          <CakeThumb category="시그니처 딸기" name="딸기 생크림" />
+          <CakeThumb category="딸기" name="딸기 생크림" />
         </div>
         <p className="text-sm font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
         <h1 className="mt-1 text-[28px] font-bold leading-tight">거래처 케이크 발주</h1>

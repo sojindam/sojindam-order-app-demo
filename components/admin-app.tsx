@@ -4,9 +4,11 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AdminAlerts } from "@/components/admin-alerts";
 import { AdminNotificationSettings } from "@/components/admin-notification-settings";
+import { CakeThumb } from "@/components/cake-thumb";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, seoulNowParts, tomorrowSeoul } from "@/lib/format";
+import { MENU_CATEGORIES } from "@/lib/seed";
 import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord } from "@/lib/types";
 
 type Tab = "live" | "today" | "settle" | "manage";
@@ -523,7 +525,13 @@ function MenuManager({
     <section className="space-y-4">
       <form onSubmit={addItem} className="grid gap-3 card-surface p-4 md:grid-cols-5">
         <input name="name" required placeholder="품목명" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
-        <input name="category" required placeholder="분류" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+        <select name="category" required defaultValue="일반" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3">
+          {MENU_CATEGORIES.map((category) => (
+            <option key={category} value={category}>
+              {category}
+            </option>
+          ))}
+        </select>
         <input name="unitPrice" required type="number" placeholder="단가" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
         <select name="unit" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3">
           <option value="판">판</option>
@@ -537,11 +545,14 @@ function MenuManager({
         {menu.map((item) => (
           <li key={item.id} className="card-surface bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold">{item.name}</p>
-                <p className="text-sm text-[var(--color-cocoa)]">
-                  {item.category} · {item.unit} · 부가세 {item.vatRate === 0 ? "0%" : "10%"}
-                </p>
+              <div className="flex items-center gap-3">
+                <CakeThumb category={item.category} name={item.name} />
+                <div>
+                  <p className="font-semibold">{item.name}</p>
+                  <p className="text-sm text-[var(--color-cocoa)]">
+                    {item.category} · {item.unit} · 부가세 {item.vatRate === 0 ? "0%" : "10%"}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"

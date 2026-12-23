@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { MENU_CATEGORIES } from "@/lib/seed";
+
+export const menuCategorySchema = z.enum(MENU_CATEGORIES);
 
 export const isoDateSchema = z
   .string()
@@ -34,7 +37,7 @@ export const orderStatusSchema = z.object({
 
 export const menuCreateSchema = z.object({
   name: z.string().trim().min(1).max(40),
-  category: z.string().trim().min(1).max(30),
+  category: menuCategorySchema,
   unitPrice: z.number().int().min(0).max(1_000_000),
   unit: z.enum(["판", "개"]),
   vatRate: z.union([z.literal(0), z.literal(0.1)]),
@@ -43,7 +46,7 @@ export const menuCreateSchema = z.object({
 
 export const menuUpdateSchema = z.object({
   name: z.string().trim().min(1).max(40).optional(),
-  category: z.string().trim().min(1).max(30).optional(),
+  category: menuCategorySchema.optional(),
   unitPrice: z.number().int().min(0).max(1_000_000).optional(),
   unit: z.enum(["판", "개"]).optional(),
   vatRate: z.union([z.literal(0), z.literal(0.1)]).optional(),
