@@ -1,4 +1,4 @@
-import { deleteCanceledOrder, getOrder, replaceOrder, updateOrderStatus } from "@/lib/db";
+import { getOrder, replaceOrder, updateOrderStatus } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { resolveOrderItems } from "@/lib/orders";
@@ -59,14 +59,6 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   const order = await getOrder(id);
   if (!order || order.partnerId !== auth.partner.id) {
     return jsonError("발주를 찾을 수 없습니다.", 404);
-  }
-
-  const params = new URL(request.url).searchParams;
-  if (params.get("permanent") === "1" || params.get("hard") === "1") {
-    const result = await deleteCanceledOrder(id, auth.partner.id);
-    if (result === "missing") return jsonError("발주를 찾을 수 없습니다.", 404);
-    if (result === "not_canceled") return jsonError("취소된 발주만 삭제할 수 있습니다.", 409);
-    return jsonOk({ ok: true, deletedId: id });
   }
 
   if (order.status !== "접수됨" && order.status !== "확인완료") {
