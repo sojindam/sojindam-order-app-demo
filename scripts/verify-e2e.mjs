@@ -308,4 +308,28 @@ const protectedLoginAfter = await request("/api/auth/partner", {
 assert(protectedLoginAfter.response.status === 401, "deactivated partner should not log in");
 pass("partner with orders is deactivated instead of deleted");
 
+const cancelTarget = await request("/api/orders", {
+  method: "POST",
+  cookie: partnerCookie,
+  body: {
+    deliveryDate: "2099-01-05",
+    items: [{ menuItemId: cookieItem.id, quantity: 1 }],
+  },
+});
+assert(cancelTarget.response.ok, `cancel target order failed: ${cancelTarget.text}`);
+const adminCanceled = await request(`/api/admin/orders/${cancelTarget.json.order.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { status: "취소" },
+});
+assert(adminCanceled.response.ok && adminCanceled.json.order.status === "취소", `admin cancel failed: ${adminCanceled.text}`);
+const cancelDaily = await request("/api/admin/daily?date=2099-01-05", { cookie: adminCookie });
+assert(cancelDaily.json.summary.orderCount === 0, "canceled order should leave production totals");
+const cancelNotes = await request("/api/admin/notifications", { cookie: adminCookie });
+assert(
+  cancelNotes.json.notifications.some((item) => item.event === "order_canceled" && item.orderId === cancelTarget.json.order.id),
+  "admin cancel should publish an order_canceled notification",
+);
+pass("admin cancel updates status, drops production totals, and records a cancel notification");
+
 console.log(`\n${results.length} checks passed`);

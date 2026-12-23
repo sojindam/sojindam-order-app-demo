@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AdminAlerts } from "@/components/admin-alerts";
 import { AdminNotificationSettings } from "@/components/admin-notification-settings";
 import { CakeThumb } from "@/components/cake-thumb";
@@ -94,7 +94,7 @@ export function AdminApp() {
         body: JSON.stringify({ status }),
       });
       await Promise.all([loadDaily(), loadToday(), loadSettle()]);
-      showToast(`${status} 상태로 바꿨습니다.`);
+      showToast(status === "취소" ? "발주를 취소했습니다." : `${status} 상태로 바꿨습니다.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "상태를 바꾸지 못했습니다.");
     }
@@ -428,16 +428,30 @@ function OrderCard({
   onChangeStatus: (orderId: string, status: OrderStatus) => Promise<void>;
 }) {
   const next = NEXT_STATUS[order.status];
+  const [confirming, setConfirming] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (confirming) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [confirming]);
+  const canceled = order.status === "취소";
   return (
-    <article className="card-surface bg-white p-4">
+    <article className={`card-surface p-4 ${canceled ? "bg-[var(--color-paper)] opacity-70" : "bg-white"}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="font-semibold">{order.partnerName}</h3>
+          <h3 className={`font-semibold ${canceled ? "text-[var(--color-muted)] line-through" : ""}`}>{order.partnerName}</h3>
           <p className="text-sm text-[var(--color-cocoa)]">
             케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개 · {formatKRW(order.grandTotal)}
           </p>
         </div>
-        <span className="rounded-full bg-[var(--color-paper)] px-3 py-1 text-xs font-semibold">{order.status}</span>
+        <span
+          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+            canceled ? "bg-[#f8e4e4] text-[var(--color-strawberry)]" : "bg-[var(--color-paper)]"
+          }`}
+        >
+          {order.status}
+        </span>
       </div>
       <ul className="mt-2 text-sm text-[var(--color-cocoa)]">
         {order.items.map((item) => (
@@ -459,7 +473,14 @@ function OrderCard({
         ) : null}
         <select
           value={order.status}
-          onChange={(event) => onChangeStatus(order.id, event.target.value as OrderStatus)}
+          onChange={(event) => {
+            const status = event.target.value as OrderStatus;
+            if (status === "취소") {
+              setConfirming(true);
+              return;
+            }
+            void onChangeStatus(order.id, status);
+          }}
           className="min-h-11 rounded-2xl border border-[var(--color-line-strong)] bg-[var(--color-paper)] px-3 text-sm"
           aria-label={`${order.partnerName} 발주 상태`}
         >
@@ -467,7 +488,47 @@ function OrderCard({
             <option key={status}>{status}</option>
           ))}
         </select>
+        {!canceled ? (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className="min-h-11 rounded-2xl border border-[var(--color-strawberry)] px-4 text-sm font-semibold text-[var(--color-strawberry)]"
+          >
+            발주 취소
+          </button>
+        ) : null}
       </div>
+      {confirming && !canceled ? (
+        <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
+          <p className="text-sm font-semibold">정말 취소할까요?</p>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              disabled={canceling}
+              onClick={() => setConfirming(false)}
+              className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold disabled:opacity-60"
+            >
+              닫기
+            </button>
+            <button
+              type="button"
+              disabled={canceling}
+              onClick={async () => {
+                setCanceling(true);
+                try {
+                  await onChangeStatus(order.id, "취소");
+                  setConfirming(false);
+                } finally {
+                  setCanceling(false);
+                }
+              }}
+              className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {canceling ? "취소 중..." : "취소 확정"}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </article>
   );
 }

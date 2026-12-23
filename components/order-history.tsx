@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PartnerNav } from "@/components/partner-nav";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
@@ -17,6 +17,13 @@ export function OrderHistory() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState("");
+  const [pendingCancelId, setPendingCancelId] = useState("");
+  const [cancelingId, setCancelingId] = useState("");
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (pendingCancelId) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [pendingCancelId]);
 
   async function load() {
     try {
@@ -58,13 +65,18 @@ export function OrderHistory() {
   }, [router]);
 
   async function cancelOrder(id: string) {
-    if (!confirm("이 발주를 취소할까요?")) return;
+    setCancelingId(id);
+    setError("");
     try {
-      await api(`/api/orders/${id}`, { method: "DELETE" });
+      const result = await api<{ order: OrderRecord }>(`/api/orders/${id}`, { method: "DELETE", cache: "no-store" });
+      setOrders((current) => current.map((order) => (order.id === id ? result.order : order)));
+      setPendingCancelId("");
       showToast("발주를 취소했습니다.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "취소하지 못했습니다.");
+    } finally {
+      setCancelingId("");
     }
   }
 
@@ -103,7 +115,7 @@ export function OrderHistory() {
       ) : (
         <ul className="mt-5 space-y-3">
           {orders.map((order) => (
-            <li key={order.id} className="card-surface p-4">
+            <li key={order.id} className={`card-surface p-4 ${order.status === "취소" ? "opacity-70" : ""}`}>
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-semibold">{formatDeliveryDate(order.deliveryDate)}</p>
@@ -111,7 +123,13 @@ export function OrderHistory() {
                     케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개
                   </p>
                 </div>
-                <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold">{order.status}</span>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                    order.status === "취소" ? "bg-[#f8e4e4] text-[var(--color-strawberry)]" : "bg-white"
+                  }`}
+                >
+                  {order.status}
+                </span>
               </div>
               <p className="mt-2 text-sm tabular">합계 {formatKRW(order.grandTotal)}</p>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -132,14 +150,38 @@ export function OrderHistory() {
                     </Link>
                     <button
                       type="button"
-                      onClick={() => cancelOrder(order.id)}
-                      className="min-h-11 rounded-2xl px-3 text-sm font-medium text-[var(--color-strawberry)]"
+                      disabled={cancelingId === order.id}
+                      onClick={() => setPendingCancelId(order.id)}
+                      className="min-h-11 rounded-2xl px-3 text-sm font-medium text-[var(--color-strawberry)] disabled:opacity-60"
                     >
                       취소
                     </button>
                   </>
                 ) : null}
               </div>
+              {pendingCancelId === order.id && order.status === "접수됨" ? (
+                <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
+                  <p className="text-sm font-semibold">이 발주를 취소할까요?</p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={cancelingId === order.id}
+                      onClick={() => setPendingCancelId("")}
+                      className="min-h-11 flex-1 rounded-2xl bg-white text-sm font-semibold disabled:opacity-60"
+                    >
+                      닫기
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cancelingId === order.id}
+                      onClick={() => cancelOrder(order.id)}
+                      className="min-h-11 flex-1 rounded-2xl bg-[var(--color-strawberry)] text-sm font-semibold text-white disabled:opacity-60"
+                    >
+                      {cancelingId === order.id ? "취소 중..." : "취소 확정"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>

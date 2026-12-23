@@ -1,5 +1,6 @@
 import { getOrder, updateOrderStatus } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
+import { notifyOrderEvent } from "@/lib/notify";
 import { requireAdminSession } from "@/lib/session";
 import { firstZodError, orderStatusSchema } from "@/lib/validations";
 
@@ -16,5 +17,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
   const updated = await updateOrderStatus(id, parsed.data.status);
+  if (updated && parsed.data.status === "취소" && order.status !== "취소") {
+    await notifyOrderEvent("order_canceled", updated);
+  }
   return jsonOk({ ok: true, order: updated });
 }
