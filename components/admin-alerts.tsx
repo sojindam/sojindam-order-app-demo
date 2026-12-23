@@ -11,6 +11,8 @@ const EVENT_LABEL: Record<NotificationRecord["event"], string> = {
   order_canceled: "발주 취소",
 };
 
+type LiveStatus = "connecting" | "live" | "reconnecting";
+
 function playChime() {
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioCtx();
@@ -42,6 +44,7 @@ export function AdminAlerts({
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState<NotificationRecord[]>([]);
   const [banner, setBanner] = useState<NotificationRecord | null>(null);
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>("connecting");
   const chimeRef = useRef(true);
   const onLiveEventRef = useRef(onLiveEvent);
 
@@ -54,6 +57,16 @@ export function AdminAlerts({
   }, [onLiveEvent]);
 
   useEffect(() => {
+    const stored = window.localStorage.getItem("sojindam_chime");
+    const granted = "Notification" in window && Notification.permission === "granted";
+    const timer = window.setTimeout(() => {
+      if (stored === "0") setChimeOn(false);
+      if (granted) setBrowserOn(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     api<{ unread: number; notifications: NotificationRecord[] }>("/api/admin/notifications")
       .then((data) => {
         setUnread(data.unread);
@@ -61,7 +74,10 @@ export function AdminAlerts({
       })
       .catch(() => undefined);
 
-    const source = new EventSource("/api/admin/events");
+    let source: EventSource | null = null;
+    let closed = false;
+    let retryTimer: number | undefined;
+
     const handle = (event: MessageEvent<string>) => {
       const notification = JSON.parse(event.data) as NotificationRecord;
       setBanner(notification);
@@ -82,11 +98,28 @@ export function AdminAlerts({
       }
     };
 
-    source.addEventListener("order_created", handle as EventListener);
-    source.addEventListener("order_updated", handle as EventListener);
-    source.addEventListener("order_canceled", handle as EventListener);
+    function connect() {
+      if (closed) return;
+      setLiveStatus((current) => (current === "live" ? "reconnecting" : current === "connecting" ? "connecting" : "reconnecting"));
+      source = new EventSource("/api/admin/events");
+      source.addEventListener("ready", () => setLiveStatus("live"));
+      source.addEventListener("order_created", handle as EventListener);
+      source.addEventListener("order_updated", handle as EventListener);
+      source.addEventListener("order_canceled", handle as EventListener);
+      source.onerror = () => {
+        setLiveStatus("reconnecting");
+        source?.close();
+        retryTimer = window.setTimeout(connect, 1800);
+      };
+    }
 
-    return () => source.close();
+    connect();
+
+    return () => {
+      closed = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      source?.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -113,11 +146,22 @@ export function AdminAlerts({
     setItems(data.notifications);
   }
 
+  const liveLabel =
+    liveStatus === "live" ? "실시간 연결됨" : liveStatus === "reconnecting" ? "다시 연결 중" : "연결 중";
+
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold ${
+            liveStatus === "live" ? "bg-[#e7f0e2] text-[var(--color-sage)]" : "bg-[#f8e4d4] text-[var(--color-amber-dark)]"
+          }`}
+        >
+          {liveLabel}
+        </span>
         <button
           type="button"
+          aria-pressed={chimeOn}
           onClick={() => {
             const next = !chimeOn;
             setChimeOn(next);
@@ -150,7 +194,7 @@ export function AdminAlerts({
       </div>
 
       {banner ? (
-        <div className="mt-4 rounded-[20px] border border-[#efc9a4] bg-[#fff4e8] px-4 py-3">
+        <div className="mt-4 rounded-[18px] border border-[#efc9a4] bg-[#fff4e8] px-4 py-3">
           <p className="text-sm font-semibold text-[var(--color-amber-dark)]">
             {EVENT_LABEL[banner.event]} · {banner.partnerName}
           </p>
@@ -161,12 +205,12 @@ export function AdminAlerts({
       ) : null}
 
       {open ? (
-        <div className="fixed inset-0 z-40 bg-[rgba(44,33,24,0.28)]" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-[rgba(42,29,20,0.32)]" onClick={() => setOpen(false)}>
           <aside
             role="dialog"
             aria-modal="true"
             aria-label="최근 알림"
-            className="absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[28px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4 safe-bottom md:inset-y-0 md:left-auto md:right-0 md:w-[380px] md:rounded-none md:rounded-l-[28px]"
+            className="sheet-enter absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[28px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4 safe-bottom md:inset-y-0 md:left-auto md:right-0 md:w-[380px] md:rounded-none md:rounded-l-[28px]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">

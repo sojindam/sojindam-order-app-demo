@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { PartnerNav } from "@/components/partner-nav";
+import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { formatDeliveryDate, formatKRW } from "@/lib/format";
 import { formatKakaoOrder } from "@/lib/kakao";
@@ -10,8 +12,10 @@ import type { OrderRecord } from "@/lib/types";
 
 export function OrderHistory() {
   const router = useRouter();
+  const showToast = useToast();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState("");
 
   async function load() {
@@ -25,6 +29,8 @@ export function OrderHistory() {
       setOrders(data.orders);
     } catch (err) {
       setError(err instanceof Error ? err.message : "내역을 불러오지 못했습니다.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -42,6 +48,8 @@ export function OrderHistory() {
         if (!cancelled) setOrders(data.orders);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "내역을 불러오지 못했습니다.");
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => {
@@ -53,6 +61,7 @@ export function OrderHistory() {
     if (!confirm("이 발주를 취소할까요?")) return;
     try {
       await api(`/api/orders/${id}`, { method: "DELETE" });
+      showToast("발주를 취소했습니다.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "취소하지 못했습니다.");
@@ -62,15 +71,16 @@ export function OrderHistory() {
   async function copyKakao(order: OrderRecord) {
     await navigator.clipboard.writeText(formatKakaoOrder(order));
     setCopiedId(order.id);
+    showToast("카톡 문구를 복사했습니다.");
     setTimeout(() => setCopiedId(""), 1600);
   }
 
   return (
-    <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-5">
+    <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-5 pb-28">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-xs font-medium text-[var(--color-amber-dark)]">소진담 서산점</p>
-          <h1 className="text-2xl font-bold">내 발주 내역</h1>
+          <p className="text-xs font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
+          <h1 className="text-2xl font-bold">주문내역</h1>
         </div>
         <Link href="/order" className="inline-flex min-h-11 items-center rounded-full bg-[var(--color-amber)] px-4 text-sm font-semibold text-white">
           새 발주
@@ -79,15 +89,21 @@ export function OrderHistory() {
 
       {error ? <p className="mt-3 text-sm text-[var(--color-strawberry)]">{error}</p> : null}
 
-      {orders.length === 0 ? (
-        <div className="mt-8 rounded-[24px] border border-dashed border-[var(--color-line)] bg-white/70 px-5 py-12 text-center">
+      {loading ? (
+        <ul className="mt-5 space-y-3">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <li key={index} className="skeleton h-32 rounded-[18px]" />
+          ))}
+        </ul>
+      ) : orders.length === 0 ? (
+        <div className="mt-8 rounded-[18px] border border-dashed border-[var(--color-line)] bg-white/70 px-5 py-12 text-center">
           <h2 className="text-lg font-semibold">아직 넣은 발주가 없어요</h2>
           <p className="mt-2 text-sm text-[var(--color-cocoa)]">내일 납품분을 지금 넣어 두면 제과실이 바로 준비합니다.</p>
         </div>
       ) : (
         <ul className="mt-5 space-y-3">
           {orders.map((order) => (
-            <li key={order.id} className="rounded-[22px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4">
+            <li key={order.id} className="card-surface p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-semibold">{formatDeliveryDate(order.deliveryDate)}</p>
@@ -128,6 +144,7 @@ export function OrderHistory() {
           ))}
         </ul>
       )}
+      <PartnerNav />
     </main>
   );
 }

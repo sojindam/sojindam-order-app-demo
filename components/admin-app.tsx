@@ -4,25 +4,37 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AdminAlerts } from "@/components/admin-alerts";
 import { AdminNotificationSettings } from "@/components/admin-notification-settings";
+import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
-import { currentMonthSeoul, formatDeliveryDate, formatKRW, tomorrowSeoul } from "@/lib/format";
-import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderStatus, PartnerRecord } from "@/lib/types";
+import { currentMonthSeoul, formatDeliveryDate, formatKRW, seoulNowParts, tomorrowSeoul } from "@/lib/format";
+import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord } from "@/lib/types";
 
-type Tab = "daily" | "settle" | "menu" | "partners" | "alerts";
+type Tab = "live" | "today" | "settle" | "manage";
+type ManageTab = "menu" | "partners" | "alerts";
 
 const STATUSES: OrderStatus[] = ["접수됨", "확인완료", "납품완료", "취소"];
 
+const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
+  접수됨: "확인완료",
+  확인완료: "납품완료",
+};
+
 export function AdminApp() {
   const router = useRouter();
-  const [tab, setTab] = useState<Tab>("daily");
+  const showToast = useToast();
+  const [tab, setTab] = useState<Tab>("live");
+  const [manageTab, setManageTab] = useState<ManageTab>("partners");
   const [date, setDate] = useState(tomorrowSeoul());
   const [month, setMonth] = useState(currentMonthSeoul());
+  const [todaySummary, setTodaySummary] = useState<DailySummary | null>(null);
   const [summary, setSummary] = useState<DailySummary | null>(null);
   const [settlement, setSettlement] = useState<MonthlySettlement | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [partners, setPartners] = useState<PartnerRecord[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [kpiFlash, setKpiFlash] = useState(false);
+  const today = seoulNowParts().date;
 
   async function ensureAdmin() {
     const session = await api<{ session: { role: string } | null }>("/api/auth/session");
@@ -36,6 +48,11 @@ export function AdminApp() {
   async function loadDaily(nextDate = date) {
     const data = await api<{ summary: DailySummary }>(`/api/admin/daily?date=${nextDate}`);
     setSummary(data.summary);
+  }
+
+  async function loadToday() {
+    const data = await api<{ summary: DailySummary }>(`/api/admin/daily?date=${today}`);
+    setTodaySummary(data.summary);
   }
 
   async function loadSettle(nextMonth = month) {
@@ -57,13 +74,14 @@ export function AdminApp() {
     ensureAdmin()
       .then((ok) => {
         if (!ok) return;
-        return Promise.all([loadDaily(), loadSettle(), loadMenu(), loadPartners()]);
+        return Promise.all([loadDaily(), loadToday(), loadSettle(), loadMenu(), loadPartners()]);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "불러오지 못했습니다."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const origin = useMemo(() => (typeof window === "undefined" ? "" : window.location.origin), []);
+  const unconfirmed = (todaySummary?.orders ?? []).filter((order) => order.status === "접수됨").length;
 
   async function changeStatus(orderId: string, status: OrderStatus) {
     setError("");
@@ -72,8 +90,8 @@ export function AdminApp() {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      await loadDaily();
-      await loadSettle();
+      await Promise.all([loadDaily(), loadToday(), loadSettle()]);
+      showToast(`${status} 상태로 바꿨습니다.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "상태를 바꾸지 못했습니다.");
     }
@@ -92,6 +110,7 @@ export function AdminApp() {
     link.download = `sojindam-${month}-settlement.csv`;
     link.click();
     URL.revokeObjectURL(url);
+    showToast("정산 CSV를 내려받았습니다.");
   }
 
   async function logout() {
@@ -99,73 +118,78 @@ export function AdminApp() {
     router.replace("/admin/login");
   }
 
+  function handleLiveEvent(notification: NotificationRecord) {
+    setKpiFlash(true);
+    window.setTimeout(() => setKpiFlash(false), 900);
+    if (notification.deliveryDate === date) {
+      loadDaily(date).catch(() => undefined);
+    }
+    if (notification.deliveryDate === today) {
+      loadToday().catch(() => undefined);
+    }
+    if (notification.deliveryDate.startsWith(month)) {
+      loadSettle(month).catch(() => undefined);
+    }
+  }
+
   return (
-    <div className="mx-auto min-h-dvh w-full max-w-5xl px-4 py-5">
+    <div className="mx-auto min-h-dvh w-full max-w-5xl px-4 py-5 pb-28">
       <header className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-medium text-[var(--color-amber-dark)]">소진담 서산점</p>
+            <p className="text-xs font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
             <h1 className="text-2xl font-bold">사장님 관리</h1>
           </div>
           <button type="button" onClick={logout} className="min-h-11 rounded-full bg-white px-4 text-sm font-medium">
             나가기
           </button>
         </div>
-        <AdminAlerts
-          onLiveEvent={(notification: NotificationRecord) => {
-            if (notification.deliveryDate === date) {
-              loadDaily(date).catch(() => undefined);
-            }
-            if (notification.deliveryDate.startsWith(month)) {
-              loadSettle(month).catch(() => undefined);
-            }
-          }}
-        />
+        <AdminAlerts onLiveEvent={handleLiveEvent} />
       </header>
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        {[
-          ["daily", "일별 발주"],
-          ["settle", "월별 정산"],
-          ["menu", "메뉴 관리"],
-          ["partners", "거래처·PIN"],
-          ["alerts", "알림 설정"],
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id as Tab)}
-            className={`min-h-11 shrink-0 rounded-full px-4 text-sm font-medium ${
-              tab === id ? "bg-[var(--color-espresso)] text-white" : "bg-white"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <section className={`mt-4 grid grid-cols-2 gap-2 md:grid-cols-4 ${kpiFlash ? "kpi-flash rounded-[18px]" : ""}`}>
+        <Kpi label="오늘 총 판수" value={`${todaySummary?.cakePans ?? 0}판`} />
+        <Kpi label="오늘 쿠키" value={`${todaySummary?.cookieCount ?? 0}개`} />
+        <Kpi label="미확인 주문" value={`${unconfirmed}건`} />
+        <Kpi label="오늘 예상 합계" value={formatKRW(todaySummary?.grandTotal ?? 0)} />
+      </section>
 
       {error ? <p className="mt-3 text-sm text-[var(--color-strawberry)]">{error}</p> : null}
       {notice ? <p className="mt-3 text-sm text-[var(--color-sage)]">{notice}</p> : null}
 
-      {tab === "daily" ? (
+      {tab === "live" ? (
         <section className="mt-5 space-y-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="text-sm font-semibold">
-              납품일
-              <input
-                type="date"
-                value={date}
-                onChange={async (event) => {
-                  setDate(event.target.value);
-                  await loadDaily(event.target.value);
-                }}
-                lang="ko"
-                className="mt-2 block min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-4"
-              />
-            </label>
-            <p className="pb-3 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(date)}</p>
-          </div>
+          <DatePicker
+            date={date}
+            onChange={async (next) => {
+              setDate(next);
+              await loadDaily(next);
+            }}
+          />
+          <h2 className="text-lg font-bold">실시간 주문</h2>
+          {!summary ? (
+            <div className="skeleton h-32 rounded-[18px]" />
+          ) : summary.orders.length === 0 ? (
+            <EmptyState title="이 날짜에 들어온 발주가 없습니다" body="거래처가 발주를 넣으면 새로고침 없이 바로 표시됩니다." />
+          ) : (
+            <div className="space-y-3">
+              {summary.orders.map((order) => (
+                <OrderCard key={order.id} order={order} onChangeStatus={changeStatus} />
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
 
+      {tab === "today" ? (
+        <section className="mt-5 space-y-4">
+          <DatePicker
+            date={date}
+            onChange={async (next) => {
+              setDate(next);
+              await loadDaily(next);
+            }}
+          />
           {summary ? (
             <>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -176,15 +200,15 @@ export function AdminApp() {
                 <Kpi label="부가세" value={formatKRW(summary.vatAmount)} />
                 <Kpi label="최종 합계" value={formatKRW(summary.grandTotal)} />
               </div>
-
-              <div className="rounded-[24px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4">
+              <div className="card-surface p-4">
                 <h2 className="text-lg font-bold">제과실 생산 집계표</h2>
+                <p className="mt-1 text-sm text-[var(--color-cocoa)]">케이크는 판, 쿠키는 개로 따로 집계합니다.</p>
                 {summary.production.length === 0 ? (
                   <p className="mt-3 text-sm text-[var(--color-cocoa)]">이 날짜에 생산할 품목이 없습니다.</p>
                 ) : (
                   <ul className="mt-3 divide-y divide-[var(--color-line)]">
                     {summary.production.map((row) => (
-                      <li key={row.menuItemId} className="flex items-center justify-between py-2 text-sm">
+                      <li key={row.menuItemId} className="flex items-center justify-between py-3 text-sm">
                         <span>
                           {row.name}
                           {row.category !== row.name ? (
@@ -200,40 +224,10 @@ export function AdminApp() {
                   </ul>
                 )}
               </div>
-
-              <div className="space-y-3">
-                {summary.orders.map((order) => (
-                  <article key={order.id} className="rounded-[22px] border border-[var(--color-line)] bg-white p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <h3 className="font-semibold">{order.partnerName}</h3>
-                        <p className="text-sm text-[var(--color-cocoa)]">
-                          케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개 · {formatKRW(order.grandTotal)}
-                        </p>
-                      </div>
-                      <select
-                        value={order.status}
-                        onChange={(event) => changeStatus(order.id, event.target.value as OrderStatus)}
-                        className="min-h-11 rounded-2xl border border-[var(--color-line)] bg-[var(--color-paper)] px-3 text-sm"
-                      >
-                        {STATUSES.map((status) => (
-                          <option key={status}>{status}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <ul className="mt-2 text-sm text-[var(--color-cocoa)]">
-                      {order.items.map((item) => (
-                        <li key={item.menuItemId}>
-                          {item.name} {item.quantity}
-                          {item.unit}
-                        </li>
-                      ))}
-                    </ul>
-                  </article>
-                ))}
-              </div>
             </>
-          ) : null}
+          ) : (
+            <div className="skeleton h-40 rounded-[18px]" />
+          )}
         </section>
       ) : null}
 
@@ -250,106 +244,231 @@ export function AdminApp() {
                   await loadSettle(event.target.value);
                 }}
                 lang="ko"
-                className="mt-2 block min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-4"
+                className="mt-2 block min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-4"
               />
             </label>
             <button
               type="button"
               onClick={downloadCsv}
-              className="min-h-12 rounded-2xl bg-[var(--color-amber)] px-4 text-sm font-semibold text-white"
+              className="pressable min-h-12 rounded-2xl bg-[var(--color-amber)] px-4 text-sm font-semibold text-white"
             >
               CSV 다운로드
             </button>
           </div>
           {settlement ? (
             <>
-            <div className="space-y-3 md:hidden">
-              {settlement.rows.map((row) => (
-                <article key={row.partnerId} className="rounded-[22px] border border-[var(--color-line)] bg-white p-4">
-                  <h3 className="font-semibold">{row.partnerName}</h3>
+              <div className="space-y-3 md:hidden">
+                {settlement.rows.map((row) => (
+                  <article key={row.partnerId} className="card-surface bg-white p-4">
+                    <h3 className="font-semibold">{row.partnerName}</h3>
+                    <p className="mt-1 text-sm text-[var(--color-cocoa)]">
+                      {row.orderCount}건 · 케이크 {row.cakePans}판 · 쿠키 {row.cookieCount}개
+                    </p>
+                    <dl className="mt-3 space-y-1 text-sm">
+                      <div className="flex justify-between"><dt>공급가액</dt><dd className="tabular">{formatKRW(row.supplyAmount)}</dd></div>
+                      <div className="flex justify-between"><dt>부가세</dt><dd className="tabular">{formatKRW(row.vatAmount)}</dd></div>
+                      <div className="flex justify-between font-bold"><dt>합계</dt><dd className="tabular">{formatKRW(row.grandTotal)}</dd></div>
+                    </dl>
+                  </article>
+                ))}
+                <article className="card-surface p-4">
+                  <h3 className="font-semibold">합계</h3>
                   <p className="mt-1 text-sm text-[var(--color-cocoa)]">
-                    {row.orderCount}건 · 케이크 {row.cakePans}판 · 쿠키 {row.cookieCount}개
+                    {settlement.totals.orderCount}건 · 케이크 {settlement.totals.cakePans}판 · 쿠키 {settlement.totals.cookieCount}개
                   </p>
                   <dl className="mt-3 space-y-1 text-sm">
-                    <div className="flex justify-between"><dt>공급가액</dt><dd className="tabular">{formatKRW(row.supplyAmount)}</dd></div>
-                    <div className="flex justify-between"><dt>부가세</dt><dd className="tabular">{formatKRW(row.vatAmount)}</dd></div>
-                    <div className="flex justify-between font-bold"><dt>합계</dt><dd className="tabular">{formatKRW(row.grandTotal)}</dd></div>
+                    <div className="flex justify-between"><dt>공급가액</dt><dd className="tabular">{formatKRW(settlement.totals.supplyAmount)}</dd></div>
+                    <div className="flex justify-between"><dt>부가세</dt><dd className="tabular">{formatKRW(settlement.totals.vatAmount)}</dd></div>
+                    <div className="flex justify-between font-bold"><dt>합계</dt><dd className="tabular">{formatKRW(settlement.totals.grandTotal)}</dd></div>
                   </dl>
                 </article>
-              ))}
-              <article className="rounded-[22px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4">
-                <h3 className="font-semibold">합계</h3>
-                <p className="mt-1 text-sm text-[var(--color-cocoa)]">
-                  {settlement.totals.orderCount}건 · 케이크 {settlement.totals.cakePans}판 · 쿠키 {settlement.totals.cookieCount}개
-                </p>
-                <dl className="mt-3 space-y-1 text-sm">
-                  <div className="flex justify-between"><dt>공급가액</dt><dd className="tabular">{formatKRW(settlement.totals.supplyAmount)}</dd></div>
-                  <div className="flex justify-between"><dt>부가세</dt><dd className="tabular">{formatKRW(settlement.totals.vatAmount)}</dd></div>
-                  <div className="flex justify-between font-bold"><dt>합계</dt><dd className="tabular">{formatKRW(settlement.totals.grandTotal)}</dd></div>
-                </dl>
-              </article>
-            </div>
-            <div className="hidden overflow-x-auto rounded-[24px] border border-[var(--color-line)] bg-white md:block">
-              <table className="min-w-full text-left text-sm">
-                <thead className="bg-[var(--color-paper)]">
-                  <tr>
-                    {["거래처", "건수", "케이크", "쿠키", "공급가액", "부가세", "합계"].map((head) => (
-                      <th key={head} className="px-3 py-3 font-semibold">
-                        {head}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {settlement.rows.map((row) => (
-                    <tr key={row.partnerId} className="border-t border-[var(--color-line)]">
-                      <td className="px-3 py-3">{row.partnerName}</td>
-                      <td className="px-3 py-3 tabular">{row.orderCount}</td>
-                      <td className="px-3 py-3 tabular">{row.cakePans}판</td>
-                      <td className="px-3 py-3 tabular">{row.cookieCount}개</td>
-                      <td className="px-3 py-3 tabular">{formatKRW(row.supplyAmount)}</td>
-                      <td className="px-3 py-3 tabular">{formatKRW(row.vatAmount)}</td>
-                      <td className="px-3 py-3 tabular">{formatKRW(row.grandTotal)}</td>
+              </div>
+              <div className="hidden overflow-x-auto rounded-[18px] border border-[var(--color-line)] bg-white md:block">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="bg-[var(--color-paper)]">
+                    <tr>
+                      {["거래처", "건수", "케이크", "쿠키", "공급가액", "부가세", "합계"].map((head) => (
+                        <th key={head} className="px-3 py-3 font-semibold">
+                          {head}
+                        </th>
+                      ))}
                     </tr>
-                  ))}
-                  <tr className="border-t border-[var(--color-line)] font-bold">
-                    <td className="px-3 py-3">합계</td>
-                    <td className="px-3 py-3 tabular">{settlement.totals.orderCount}</td>
-                    <td className="px-3 py-3 tabular">{settlement.totals.cakePans}판</td>
-                    <td className="px-3 py-3 tabular">{settlement.totals.cookieCount}개</td>
-                    <td className="px-3 py-3 tabular">{formatKRW(settlement.totals.supplyAmount)}</td>
-                    <td className="px-3 py-3 tabular">{formatKRW(settlement.totals.vatAmount)}</td>
-                    <td className="px-3 py-3 tabular">{formatKRW(settlement.totals.grandTotal)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {settlement.rows.map((row) => (
+                      <tr key={row.partnerId} className="border-t border-[var(--color-line)]">
+                        <td className="px-3 py-3">{row.partnerName}</td>
+                        <td className="px-3 py-3 tabular">{row.orderCount}</td>
+                        <td className="px-3 py-3 tabular">{row.cakePans}판</td>
+                        <td className="px-3 py-3 tabular">{row.cookieCount}개</td>
+                        <td className="px-3 py-3 tabular">{formatKRW(row.supplyAmount)}</td>
+                        <td className="px-3 py-3 tabular">{formatKRW(row.vatAmount)}</td>
+                        <td className="px-3 py-3 tabular">{formatKRW(row.grandTotal)}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-[var(--color-line)] font-bold">
+                      <td className="px-3 py-3">합계</td>
+                      <td className="px-3 py-3 tabular">{settlement.totals.orderCount}</td>
+                      <td className="px-3 py-3 tabular">{settlement.totals.cakePans}판</td>
+                      <td className="px-3 py-3 tabular">{settlement.totals.cookieCount}개</td>
+                      <td className="px-3 py-3 tabular">{formatKRW(settlement.totals.supplyAmount)}</td>
+                      <td className="px-3 py-3 tabular">{formatKRW(settlement.totals.vatAmount)}</td>
+                      <td className="px-3 py-3 tabular">{formatKRW(settlement.totals.grandTotal)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </>
-          ) : null}
+          ) : (
+            <div className="skeleton h-40 rounded-[18px]" />
+          )}
         </section>
       ) : null}
 
-      {tab === "menu" ? <MenuManager menu={menu} onReload={loadMenu} onError={setError} onNotice={setNotice} /> : null}
-      {tab === "partners" ? (
-        <PartnerManager
-          partners={partners}
-          origin={origin}
-          onReload={loadPartners}
-          onError={setError}
-          onNotice={setNotice}
-        />
+      {tab === "manage" ? (
+        <section className="mt-5 space-y-4">
+          <div className="flex gap-2 overflow-x-auto">
+            {[
+              ["partners", "거래처·PIN"],
+              ["menu", "메뉴 관리"],
+              ["alerts", "알림 설정"],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setManageTab(id as ManageTab)}
+                className={`min-h-11 shrink-0 rounded-full px-4 text-sm font-semibold ${
+                  manageTab === id ? "bg-[var(--color-espresso)] text-white" : "bg-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {manageTab === "menu" ? <MenuManager menu={menu} onReload={loadMenu} onError={setError} onNotice={setNotice} /> : null}
+          {manageTab === "partners" ? (
+            <PartnerManager
+              partners={partners}
+              origin={origin}
+              onReload={loadPartners}
+              onError={setError}
+              onNotice={setNotice}
+            />
+          ) : null}
+          {manageTab === "alerts" ? <AdminNotificationSettings onError={setError} onNotice={setNotice} /> : null}
+        </section>
       ) : null}
 
-      {tab === "alerts" ? <AdminNotificationSettings onError={setError} onNotice={setNotice} /> : null}
+      <nav aria-label="사장님 메뉴" className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] bg-[var(--color-paper)]/95 backdrop-blur">
+        <ul className="mx-auto grid max-w-5xl grid-cols-4 px-2 pt-1 safe-bottom">
+          {[
+            ["live", "실시간 주문"],
+            ["today", "오늘 생산표"],
+            ["settle", "월별 정산"],
+            ["manage", "관리·설정"],
+          ].map(([id, label]) => (
+            <li key={id}>
+              <button
+                type="button"
+                onClick={() => setTab(id as Tab)}
+                className={`flex min-h-12 w-full items-center justify-center rounded-2xl px-1 text-[13px] font-semibold ${
+                  tab === id ? "bg-[var(--color-espresso)] text-white" : "text-[var(--color-cocoa)]"
+                }`}
+              >
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
+  );
+}
+
+function DatePicker({ date, onChange }: { date: string; onChange: (value: string) => Promise<void> | void }) {
+  return (
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="text-sm font-semibold">
+        납품일
+        <input
+          type="date"
+          value={date}
+          onChange={(event) => onChange(event.target.value)}
+          lang="ko"
+          className="mt-2 block min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-4"
+        />
+      </label>
+      <p className="pb-3 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(date)}</p>
+    </div>
+  );
+}
+
+function OrderCard({
+  order,
+  onChangeStatus,
+}: {
+  order: OrderRecord;
+  onChangeStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+}) {
+  const next = NEXT_STATUS[order.status];
+  return (
+    <article className="card-surface bg-white p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-semibold">{order.partnerName}</h3>
+          <p className="text-sm text-[var(--color-cocoa)]">
+            케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개 · {formatKRW(order.grandTotal)}
+          </p>
+        </div>
+        <span className="rounded-full bg-[var(--color-paper)] px-3 py-1 text-xs font-semibold">{order.status}</span>
+      </div>
+      <ul className="mt-2 text-sm text-[var(--color-cocoa)]">
+        {order.items.map((item) => (
+          <li key={item.menuItemId}>
+            {item.name} {item.quantity}
+            {item.unit}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {next ? (
+          <button
+            type="button"
+            onClick={() => onChangeStatus(order.id, next)}
+            className="pressable min-h-11 rounded-2xl bg-[var(--color-amber)] px-4 text-sm font-semibold text-white"
+          >
+            {next}로 변경
+          </button>
+        ) : null}
+        <select
+          value={order.status}
+          onChange={(event) => onChangeStatus(order.id, event.target.value as OrderStatus)}
+          className="min-h-11 rounded-2xl border border-[var(--color-line-strong)] bg-[var(--color-paper)] px-3 text-sm"
+          aria-label={`${order.partnerName} 발주 상태`}
+        >
+          {STATUSES.map((status) => (
+            <option key={status}>{status}</option>
+          ))}
+        </select>
+      </div>
+    </article>
   );
 }
 
 function Kpi({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-[20px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4">
+    <div className="card-surface p-3">
       <p className="text-xs text-[var(--color-muted)]">{label}</p>
       <p className="mt-1 text-lg font-bold tabular">{value}</p>
+    </div>
+  );
+}
+
+function EmptyState({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="rounded-[18px] border border-dashed border-[var(--color-line)] bg-white/70 px-5 py-10 text-center">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <p className="mt-2 text-sm text-[var(--color-cocoa)]">{body}</p>
     </div>
   );
 }
@@ -401,12 +520,12 @@ function MenuManager({
   }
 
   return (
-    <section className="mt-5 space-y-4">
-      <form onSubmit={addItem} className="grid gap-3 rounded-[24px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4 md:grid-cols-5">
-        <input name="name" required placeholder="품목명" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
-        <input name="category" required placeholder="분류" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
-        <input name="unitPrice" required type="number" placeholder="단가" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
-        <select name="unit" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3">
+    <section className="space-y-4">
+      <form onSubmit={addItem} className="grid gap-3 card-surface p-4 md:grid-cols-5">
+        <input name="name" required placeholder="품목명" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+        <input name="category" required placeholder="분류" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+        <input name="unitPrice" required type="number" placeholder="단가" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+        <select name="unit" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3">
           <option value="판">판</option>
           <option value="개">개</option>
         </select>
@@ -416,7 +535,7 @@ function MenuManager({
       </form>
       <ul className="space-y-3">
         {menu.map((item) => (
-          <li key={item.id} className="rounded-[22px] border border-[var(--color-line)] bg-white p-4">
+          <li key={item.id} className="card-surface bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-semibold">{item.name}</p>
@@ -438,7 +557,7 @@ function MenuManager({
               <input
                 type="number"
                 defaultValue={item.unitPrice}
-                className="min-h-11 w-36 rounded-2xl border border-[var(--color-line)] px-3 tabular"
+                className="min-h-11 w-36 rounded-2xl border border-[var(--color-line-strong)] px-3 tabular"
                 onBlur={(event) => {
                   const unitPrice = Number(event.target.value);
                   if (unitPrice !== item.unitPrice) save(item, { unitPrice });
@@ -466,6 +585,8 @@ function PartnerManager({
   onError: (value: string) => void;
   onNotice: (value: string) => void;
 }) {
+  const showToast = useToast();
+
   async function addPartner(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -500,11 +621,21 @@ function PartnerManager({
     }
   }
 
+  async function copyLink(partner: PartnerRecord) {
+    if (!partner.code) {
+      onError("이 거래처 코드가 저장되어 있지 않습니다. 새 코드를 입력한 뒤 다시 복사해 주세요.");
+      return;
+    }
+    await navigator.clipboard.writeText(`${origin}/order?code=${partner.code}`);
+    onNotice("전용 링크를 복사했습니다.");
+    showToast("전용 링크를 복사했습니다. 카톡에 바로 붙여 넣으세요.");
+  }
+
   return (
-    <section className="mt-5 space-y-4">
-      <form onSubmit={addPartner} className="grid gap-3 rounded-[24px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4 md:grid-cols-3">
-        <input name="name" required placeholder="거래처명" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
-        <input name="code" required inputMode="numeric" maxLength={4} placeholder="코드 4자리" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
+    <section className="space-y-4">
+      <form onSubmit={addPartner} className="grid gap-3 card-surface p-4 md:grid-cols-3">
+        <input name="name" required placeholder="거래처명" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+        <input name="code" required inputMode="numeric" maxLength={4} placeholder="코드 4자리" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
         <button type="submit" className="min-h-12 rounded-2xl bg-[var(--color-espresso)] font-semibold text-white">
           거래처 추가
         </button>
@@ -512,30 +643,42 @@ function PartnerManager({
 
       <ul className="space-y-3">
         {partners.map((partner) => (
-          <li key={partner.id} className="rounded-[22px] border border-[var(--color-line)] bg-white p-4">
+          <li key={partner.id} className="card-surface bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-semibold">{partner.name}</p>
-                <p className="text-sm text-[var(--color-cocoa)]">{partner.active ? "발주 가능" : "중지"}</p>
+                <p className="text-sm text-[var(--color-cocoa)]">
+                  {partner.active ? "발주 가능" : "중지"}
+                  {partner.code ? ` · 코드 ${partner.code}` : ""}
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await api(`/api/admin/partners/${partner.id}`, {
-                    method: "PATCH",
-                    body: JSON.stringify({ active: !partner.active }),
-                  });
-                  await onReload();
-                }}
-                className="min-h-11 rounded-full bg-[var(--color-paper)] px-4 text-sm font-medium"
-              >
-                {partner.active ? "중지" : "다시 사용"}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyLink(partner)}
+                  className="pressable min-h-11 rounded-2xl bg-[var(--color-amber)] px-3 text-sm font-semibold text-white"
+                >
+                  전용 링크 복사
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api(`/api/admin/partners/${partner.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({ active: !partner.active }),
+                    });
+                    await onReload();
+                  }}
+                  className="min-h-11 rounded-full bg-[var(--color-paper)] px-4 text-sm font-medium"
+                >
+                  {partner.active ? "중지" : "다시 사용"}
+                </button>
+              </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <input
                 defaultValue={partner.name}
-                className="min-h-11 flex-1 rounded-2xl border border-[var(--color-line)] px-3"
+                className="min-h-11 flex-1 rounded-2xl border border-[var(--color-line-strong)] px-3"
                 onBlur={async (event) => {
                   if (event.target.value !== partner.name) {
                     await api(`/api/admin/partners/${partner.id}`, {
@@ -550,7 +693,7 @@ function PartnerManager({
                 inputMode="numeric"
                 maxLength={4}
                 placeholder="새 코드"
-                className="min-h-11 w-28 rounded-2xl border border-[var(--color-line)] px-3"
+                className="min-h-11 w-28 rounded-2xl border border-[var(--color-line-strong)] px-3"
                 onBlur={async (event) => {
                   if (/^\d{4}$/.test(event.target.value)) {
                     await api(`/api/admin/partners/${partner.id}`, {
@@ -558,33 +701,22 @@ function PartnerManager({
                       body: JSON.stringify({ code: event.target.value }),
                     });
                     event.target.value = "";
+                    await onReload();
                     onNotice("발주 코드를 변경했습니다.");
                   }
                 }}
               />
-              <button
-                type="button"
-                onClick={async () => {
-                  const code = prompt("이 거래처의 4자리 발주 코드를 입력하면 바로가기 링크를 복사합니다.");
-                  if (!code) return;
-                  await navigator.clipboard.writeText(`${origin}/order?code=${code}`);
-                  onNotice("발주 링크를 복사했습니다.");
-                }}
-                className="min-h-11 rounded-2xl bg-[var(--color-amber)] px-3 text-sm font-semibold text-white"
-              >
-                발주 링크 복사
-              </button>
             </div>
           </li>
         ))}
       </ul>
 
-      <form onSubmit={changePin} className="rounded-[24px] border border-[var(--color-line)] bg-[var(--color-paper)] p-4">
+      <form onSubmit={changePin} className="card-surface p-4">
         <h2 className="font-bold">관리자 PIN 변경</h2>
         <p className="mt-1 text-sm text-[var(--color-cocoa)]">데모 PIN 0000은 설정에서 바로 바꿀 수 있습니다.</p>
         <div className="mt-3 grid gap-3 md:grid-cols-3">
-          <input name="currentPin" required inputMode="numeric" placeholder="현재 PIN" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
-          <input name="newPin" required inputMode="numeric" placeholder="새 PIN" className="min-h-12 rounded-2xl border border-[var(--color-line)] bg-white px-3" />
+          <input name="currentPin" required inputMode="numeric" placeholder="현재 PIN" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+          <input name="newPin" required inputMode="numeric" placeholder="새 PIN" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
           <button type="submit" className="min-h-12 rounded-2xl bg-[var(--color-espresso)] font-semibold text-white">
             PIN 변경
           </button>

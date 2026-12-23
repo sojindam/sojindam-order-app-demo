@@ -6,7 +6,10 @@ export function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
   const hasSession = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
 
-  if ((pathname.startsWith("/order") || pathname.startsWith("/orders")) && !hasSession) {
+  if (
+    (pathname.startsWith("/order") || pathname.startsWith("/orders") || pathname.startsWith("/summary")) &&
+    !hasSession
+  ) {
     if (pathname.startsWith("/order") && searchParams.get("code")) {
       return NextResponse.next();
     }
@@ -21,5 +24,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/order/:path*", "/orders/:path*", "/admin/:path*"],
+  matcher: ["/order/:path*", "/orders/:path*", "/summary/:path*", "/admin/:path*"],
 };
