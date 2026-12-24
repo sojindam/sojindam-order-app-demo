@@ -136,6 +136,8 @@ assert(order.cookieCount === 2, `cookie count expected 2, got ${order.cookieCoun
 assert(order.supplyAmount === 63000 + 24000 + 7000, `supply ${order.supplyAmount}`);
 assert(order.vatAmount === 6300 + 2400 + 0, `vat ${order.vatAmount}`);
 assert(order.grandTotal === 94000 + 8700, `grand ${order.grandTotal}`);
+assert(order.status === "입금 대기", `new orders must start as 입금 대기, got ${order.status}`);
+assert(order.depositConfirmedAt == null, "new orders must not have deposit_confirmed_at");
 const cookieLine = order.items.find((item) => item.name === "쿠키");
 assert(cookieLine.vatAmount === 0, "cookie VAT must be 0");
 pass("server VAT math: cakes 10%, cookies 0%, client totals ignored");
@@ -151,6 +153,30 @@ const adminLogin = await request("/api/auth/admin", {
 assert(adminLogin.response.ok, `admin login failed: ${adminLogin.text}`);
 const adminCookie = adminLogin.cookie;
 pass("admin login");
+
+const dailyBeforeDeposit = await request(`/api/admin/daily?date=${deliveryDate}`, { cookie: adminCookie });
+assert(dailyBeforeDeposit.response.ok, "daily summary failed");
+assert(dailyBeforeDeposit.json.summary.cakePans === 0, "awaiting deposit must stay out of production totals");
+assert(
+  dailyBeforeDeposit.json.summary.orders.some((item) => item.id === order.id && item.status === "입금 대기"),
+  "admin live list should still show awaiting-deposit orders",
+);
+pass("awaiting-deposit orders stay visible but out of production totals");
+
+const skipConfirm = await request(`/api/admin/orders/${order.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { status: "확인완료" },
+});
+assert(skipConfirm.response.status === 409, "awaiting deposit cannot skip to 확인완료");
+
+const confirmedDeposit = await request(`/api/admin/orders/${order.id}/confirm-deposit`, {
+  method: "POST",
+  cookie: adminCookie,
+});
+assert(confirmedDeposit.response.ok && confirmedDeposit.json.order.status === "확인완료", `deposit confirm failed: ${confirmedDeposit.text}`);
+assert(confirmedDeposit.json.order.depositConfirmedAt, "deposit_confirmed_at must be set");
+pass("owner deposit confirmation moves the order to 확인완료");
 
 const daily = await request(`/api/admin/daily?date=${deliveryDate}`, { cookie: adminCookie });
 assert(daily.response.ok, "daily summary failed");
@@ -364,7 +390,7 @@ const partnerCancelReceived = await request(`/api/orders/${liveOrder.json.order.
   method: "DELETE",
   cookie: partnerCookie,
 });
-assert(partnerCancelReceived.response.ok && partnerCancelReceived.json.order.status === "취소", "partner should cancel 접수됨 order");
+assert(partnerCancelReceived.response.ok && partnerCancelReceived.json.order.status === "취소", "partner should cancel 입금 대기 order");
 const adminDeleted = await request(`/api/admin/orders/${liveOrder.json.order.id}`, {
   method: "DELETE",
   cookie: adminCookie,
@@ -381,10 +407,9 @@ const confirmedCancel = await request("/api/orders", {
   },
 });
 assert(confirmedCancel.response.ok, `confirmed cancel target failed: ${confirmedCancel.text}`);
-const markConfirmed = await request(`/api/admin/orders/${confirmedCancel.json.order.id}`, {
-  method: "PATCH",
+const markConfirmed = await request(`/api/admin/orders/${confirmedCancel.json.order.id}/confirm-deposit`, {
+  method: "POST",
   cookie: adminCookie,
-  body: { status: "확인완료" },
 });
 assert(markConfirmed.response.ok, "could not confirm cancel target");
 const partnerCanceled = await request(`/api/orders/${confirmedCancel.json.order.id}`, {

@@ -3,17 +3,22 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { DepositPanel, DepositStatusBadge } from "@/components/deposit-panel";
 import { PartnerNav } from "@/components/partner-nav";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
+import { isPartnerCancelable, isPartnerEditable } from "@/lib/deposit";
 import { formatDeliveryDate, formatKRW } from "@/lib/format";
 import { formatKakaoOrder } from "@/lib/kakao";
-import type { OrderRecord } from "@/lib/types";
+import type { DepositSettings, OrderRecord } from "@/lib/types";
+
+const EMPTY_DEPOSIT: DepositSettings = { bankName: "", accountNumber: "", accountHolder: "", guideNote: "" };
 
 export function OrderHistory() {
   const router = useRouter();
   const showToast = useToast();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [deposit, setDeposit] = useState<DepositSettings>(EMPTY_DEPOSIT);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState("");
@@ -32,8 +37,9 @@ export function OrderHistory() {
         router.replace("/");
         return;
       }
-      const data = await api<{ orders: OrderRecord[] }>("/api/orders");
+      const data = await api<{ orders: OrderRecord[]; deposit?: DepositSettings }>("/api/orders");
       setOrders(data.orders);
+      if (data.deposit) setDeposit(data.deposit);
     } catch (err) {
       setError(err instanceof Error ? err.message : "내역을 불러오지 못했습니다.");
     } finally {
@@ -51,8 +57,11 @@ export function OrderHistory() {
           router.replace("/");
           return;
         }
-        const data = await api<{ orders: OrderRecord[] }>("/api/orders");
-        if (!cancelled) setOrders(data.orders);
+        const data = await api<{ orders: OrderRecord[]; deposit?: DepositSettings }>("/api/orders");
+        if (!cancelled) {
+          setOrders(data.orders);
+          if (data.deposit) setDeposit(data.deposit);
+        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "내역을 불러오지 못했습니다.");
       } finally {
@@ -123,13 +132,7 @@ export function OrderHistory() {
                     케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개
                   </p>
                 </div>
-                <span
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    order.status === "취소" ? "bg-[#f8e4e4] text-[var(--color-strawberry)]" : "bg-white"
-                  }`}
-                >
-                  {order.status}
-                </span>
+                <DepositStatusBadge order={order} />
               </div>
               <ul className="mt-3 divide-y divide-[var(--color-line)] border-y border-[var(--color-line)]">
                 {order.items.map((item) => (
@@ -164,6 +167,11 @@ export function OrderHistory() {
                   <dd className="tabular">{formatKRW(order.grandTotal)}</dd>
                 </div>
               </dl>
+              <DepositPanel
+                order={order}
+                deposit={deposit}
+                onOrder={(next) => setOrders((current) => current.map((item) => (item.id === next.id ? next : item)))}
+              />
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -172,7 +180,7 @@ export function OrderHistory() {
                 >
                   {copiedId === order.id ? "복사됨" : "카톡 문구 복사"}
                 </button>
-                {order.status === "접수됨" ? (
+                {isPartnerEditable(order.status) ? (
                   <Link
                     href={`/order?edit=${order.id}`}
                     className="inline-flex min-h-11 items-center rounded-2xl border border-[var(--color-line)] bg-white px-3 text-sm font-medium"
@@ -180,7 +188,7 @@ export function OrderHistory() {
                     수정
                   </Link>
                 ) : null}
-                {order.status === "접수됨" || order.status === "확인완료" ? (
+                {isPartnerCancelable(order.status) ? (
                   <button
                     type="button"
                     disabled={cancelingId === order.id}
@@ -191,7 +199,7 @@ export function OrderHistory() {
                   </button>
                 ) : null}
               </div>
-              {pendingCancelId === order.id && (order.status === "접수됨" || order.status === "확인완료") ? (
+              {pendingCancelId === order.id && isPartnerCancelable(order.status) ? (
                 <div ref={confirmRef} className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
                   <p className="text-sm font-semibold">이 발주를 취소할까요?</p>
                   <div className="mt-3 flex gap-2">

@@ -1,4 +1,5 @@
 import { deleteCanceledOrder, getOrder, updateOrderStatus } from "@/lib/db";
+import { STATUS_AWAITING_DEPOSIT, STATUS_CANCELED } from "@/lib/deposit";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { requireAdminSession } from "@/lib/session";
@@ -16,8 +17,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const parsed = orderStatusSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
+  if (parsed.data.status === STATUS_AWAITING_DEPOSIT) {
+    return jsonError("입금 대기 상태로는 되돌릴 수 없습니다.", 409);
+  }
+  if (order.status === STATUS_AWAITING_DEPOSIT && parsed.data.status !== STATUS_CANCELED) {
+    return jsonError("입금 대기 발주는 입금 확인 후에만 확정할 수 있습니다.", 409);
+  }
+
   const updated = await updateOrderStatus(id, parsed.data.status);
-  if (updated && parsed.data.status === "취소" && order.status !== "취소") {
+  if (updated && parsed.data.status === STATUS_CANCELED && order.status !== STATUS_CANCELED) {
     await notifyOrderEvent("order_canceled", updated);
   }
   return jsonOk({ ok: true, order: updated });

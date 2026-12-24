@@ -77,10 +77,11 @@ export function normalizePushSubscription(
 }
 
 export function buildOrderPushPayload(input: {
-  event: "order_created" | "order_updated" | "order_canceled" | "test";
+  event: "order_created" | "order_updated" | "order_canceled" | "deposit_reported" | "test";
   partnerName: string;
   deliveryDate: string;
   items: Array<{ name: string; quantity: number; unit: string }>;
+  grandTotal?: number;
 }): { title: string; body: string; url: string; tag: string } {
   const first = input.items[0];
   const itemText = first
@@ -88,17 +89,26 @@ export function buildOrderPushPayload(input: {
     : "품목 없음";
   const [, month, day] = input.deliveryDate.split("-");
   const deliveryLabel = month && day ? `${Number(month)}/${Number(day)} 납품` : "납품일 확인";
+  const amountLabel =
+    typeof input.grandTotal === "number" ? `${new Intl.NumberFormat("ko-KR").format(input.grandTotal)}원` : "";
 
   const title =
     input.event === "test"
       ? "소진담 테스트 푸시"
-      : input.event === "order_created"
-        ? `새 발주 · ${input.partnerName}`
-        : input.event === "order_updated"
-          ? `발주 수정 · ${input.partnerName}`
-          : `발주 취소 · ${input.partnerName}`;
+      : input.event === "deposit_reported"
+        ? `[입금 확인 요청] ${input.partnerName}${amountLabel ? ` · ${amountLabel}` : ""}`
+        : input.event === "order_created"
+          ? `새 발주 · ${input.partnerName}`
+          : input.event === "order_updated"
+            ? `발주 수정 · ${input.partnerName}`
+            : `발주 취소 · ${input.partnerName}`;
 
-  const body = input.event === "test" ? "아이폰 잠금화면 알림이 정상적으로 연결되었습니다." : `${itemText} · ${deliveryLabel}`;
+  const body =
+    input.event === "test"
+      ? "아이폰 잠금화면 알림이 정상적으로 연결되었습니다."
+      : input.event === "deposit_reported"
+        ? `${input.partnerName} · ${amountLabel || itemText}`
+        : `${itemText} · ${deliveryLabel}`;
 
   return {
     title: title.slice(0, 80),

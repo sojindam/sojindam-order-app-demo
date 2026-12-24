@@ -9,6 +9,7 @@ const EVENT_LABEL: Record<NotificationRecord["event"], string> = {
   order_created: "새 발주",
   order_updated: "발주 수정",
   order_canceled: "발주 취소",
+  deposit_reported: "입금 확인 요청",
 };
 
 type LiveStatus = "connecting" | "live" | "reconnecting";
@@ -106,6 +107,7 @@ export function AdminAlerts({
       source.addEventListener("order_created", handle as EventListener);
       source.addEventListener("order_updated", handle as EventListener);
       source.addEventListener("order_canceled", handle as EventListener);
+      source.addEventListener("deposit_reported", handle as EventListener);
       source.onerror = () => {
         setLiveStatus("reconnecting");
         source?.close();

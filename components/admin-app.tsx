@@ -5,22 +5,26 @@ import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react
 import { AdminAlerts } from "@/components/admin-alerts";
 import { AdminNotificationSettings } from "@/components/admin-notification-settings";
 import { CakeThumb } from "@/components/cake-thumb";
+import { DepositStatusBadge } from "@/components/deposit-panel";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { compressMenuPhoto, parseKrwInput } from "@/lib/compress-image";
-import { currentMonthSeoul, formatDeliveryDate, formatKRW, seoulNowParts, tomorrowSeoul } from "@/lib/format";
+import { isAwaitingDeposit } from "@/lib/deposit";
+import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatKstDateTime, seoulNowParts, tomorrowSeoul } from "@/lib/format";
 import { MENU_CATEGORIES } from "@/lib/seed";
-import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord, SettlementItemRow } from "@/lib/types";
+import type { DailySummary, DepositSettings, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord, SettlementItemRow } from "@/lib/types";
 
 type Tab = "live" | "today" | "settle" | "manage";
 type ManageTab = "menu" | "partners" | "alerts";
 
-const STATUSES: OrderStatus[] = ["접수됨", "확인완료", "납품완료", "취소"];
+const STATUSES: OrderStatus[] = ["입금 대기", "접수됨", "확인완료", "납품완료", "취소"];
 
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
   접수됨: "확인완료",
   확인완료: "납품완료",
 };
+
+const EMPTY_DEPOSIT: DepositSettings = { bankName: "", accountNumber: "", accountHolder: "", guideNote: "" };
 
 export function AdminApp() {
   const router = useRouter();
@@ -35,6 +39,8 @@ export function AdminApp() {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [partners, setPartners] = useState<PartnerRecord[]>([]);
   const [soldOutOnly, setSoldOutOnly] = useState(false);
+  const [awaitingOnly, setAwaitingOnly] = useState(false);
+  const [depositSettings, setDepositSettings] = useState<DepositSettings>(EMPTY_DEPOSIT);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [kpiFlash, setKpiFlash] = useState(false);
@@ -74,18 +80,25 @@ export function AdminApp() {
     setPartners(data.partners);
   }
 
+  async function loadDepositSettings() {
+    const data = await api<{ settings: DepositSettings }>("/api/admin/deposit-settings", { cache: "no-store" });
+    setDepositSettings(data.settings);
+  }
+
   useEffect(() => {
     ensureAdmin()
       .then((ok) => {
         if (!ok) return;
-        return Promise.all([loadDaily(), loadToday(), loadSettle(), loadMenu(), loadPartners()]);
+        return Promise.all([loadDaily(), loadToday(), loadSettle(), loadMenu(), loadPartners(), loadDepositSettings()]);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "불러오지 못했습니다."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const origin = useMemo(() => (typeof window === "undefined" ? "" : window.location.origin), []);
-  const unconfirmed = (todaySummary?.orders ?? []).filter((order) => order.status === "접수됨").length;
+  const awaitingDepositCount = (summary?.orders ?? []).filter((order) => isAwaitingDeposit(order.status)).length;
+  const todayAwaitingDeposit = (todaySummary?.orders ?? []).filter((order) => isAwaitingDeposit(order.status)).length;
+  const visibleLiveOrders = (summary?.orders ?? []).filter((order) => !awaitingOnly || isAwaitingDeposit(order.status));
 
   async function changeStatus(orderId: string, status: OrderStatus) {
     setError("");
@@ -98,6 +111,17 @@ export function AdminApp() {
       showToast(status === "취소" ? "발주를 취소했습니다." : `${status} 상태로 바꿨습니다.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "상태를 바꾸지 못했습니다.");
+    }
+  }
+
+  async function confirmDeposit(orderId: string) {
+    setError("");
+    try {
+      await api(`/api/admin/orders/${orderId}/confirm-deposit`, { method: "POST" });
+      await Promise.all([loadDaily(), loadToday(), loadSettle()]);
+      showToast("입금을 확인하고 발주를 확정했습니다.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "입금을 확인하지 못했습니다.");
     }
   }
 
@@ -169,7 +193,7 @@ export function AdminApp() {
       <section className={`mt-4 grid grid-cols-2 gap-2 md:grid-cols-4 ${kpiFlash ? "kpi-flash rounded-[18px]" : ""}`}>
         <Kpi label="오늘 총 판수" value={`${todaySummary?.cakePans ?? 0}판`} />
         <Kpi label="오늘 쿠키" value={`${todaySummary?.cookieCount ?? 0}개`} />
-        <Kpi label="미확인 주문" value={`${unconfirmed}건`} />
+        <Kpi label="입금 대기" value={`${todayAwaitingDeposit}건`} />
         <Kpi label="오늘 예상 합계" value={formatKRW(todaySummary?.grandTotal ?? 0)} />
       </section>
 
@@ -185,15 +209,36 @@ export function AdminApp() {
               await loadDaily(next);
             }}
           />
-          <h2 className="text-lg font-bold">실시간 주문</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">실시간 주문</h2>
+            <button
+              type="button"
+              aria-pressed={awaitingOnly}
+              onClick={() => setAwaitingOnly((value) => !value)}
+              className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
+                awaitingOnly ? "bg-[var(--color-espresso)] text-white" : "bg-white"
+              }`}
+            >
+              입금 대기 {awaitingDepositCount}건
+            </button>
+          </div>
           {!summary ? (
             <div className="skeleton h-32 rounded-[18px]" />
-          ) : summary.orders.length === 0 ? (
-            <EmptyState title="이 날짜에 들어온 발주가 없습니다" body="거래처가 발주를 넣으면 새로고침 없이 바로 표시됩니다." />
+          ) : visibleLiveOrders.length === 0 ? (
+            <EmptyState
+              title={awaitingOnly ? "입금 대기 발주가 없습니다" : "이 날짜에 들어온 발주가 없습니다"}
+              body="거래처가 발주를 넣으면 새로고침 없이 바로 표시됩니다."
+            />
           ) : (
             <div className="space-y-3">
-              {summary.orders.map((order) => (
-                <OrderCard key={order.id} order={order} onChangeStatus={changeStatus} onDelete={deleteCanceledOrder} />
+              {visibleLiveOrders.map((order) => (
+                <OrderCard
+                  key={order.id}
+                  order={order}
+                  onChangeStatus={changeStatus}
+                  onConfirmDeposit={confirmDeposit}
+                  onDelete={deleteCanceledOrder}
+                />
               ))}
             </div>
           )}
@@ -394,14 +439,23 @@ export function AdminApp() {
             />
           ) : null}
           {manageTab === "partners" ? (
-            <PartnerManager
-              partners={partners}
-              origin={origin}
-              onPartners={setPartners}
-              onReload={loadPartners}
-              onError={setError}
-              onNotice={setNotice}
-            />
+            <>
+              <DepositSettingsCard
+                key={`${depositSettings.bankName}|${depositSettings.accountNumber}|${depositSettings.accountHolder}|${depositSettings.guideNote}`}
+                settings={depositSettings}
+                onSaved={setDepositSettings}
+                onError={setError}
+                onNotice={setNotice}
+              />
+              <PartnerManager
+                partners={partners}
+                origin={origin}
+                onPartners={setPartners}
+                onReload={loadPartners}
+                onError={setError}
+                onNotice={setNotice}
+              />
+            </>
           ) : null}
           {manageTab === "alerts" ? <AdminNotificationSettings onError={setError} onNotice={setNotice} /> : null}
         </section>
@@ -454,10 +508,12 @@ function DatePicker({ date, onChange }: { date: string; onChange: (value: string
 function OrderCard({
   order,
   onChangeStatus,
+  onConfirmDeposit,
   onDelete,
 }: {
   order: OrderRecord;
   onChangeStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  onConfirmDeposit: (orderId: string) => Promise<void>;
   onDelete: (orderId: string) => Promise<void>;
 }) {
   const next = NEXT_STATUS[order.status];
@@ -465,14 +521,21 @@ function OrderCard({
   const [canceling, setCanceling] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmingDeposit, setConfirmingDeposit] = useState(false);
   const confirmRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (confirming) confirmRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [confirming]);
   const canceled = order.status === "취소";
+  const awaiting = isAwaitingDeposit(order.status);
+  const reported = awaiting && Boolean(order.depositReportedAt);
   return (
-    <article className={`card-surface p-4 ${canceled ? "bg-[var(--color-paper)] opacity-70" : "bg-white"}`}>
+    <article
+      className={`card-surface p-4 ${
+        canceled ? "bg-[var(--color-paper)] opacity-70" : reported ? "bg-[#fff4e8]" : "bg-white"
+      }`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className={`font-semibold ${canceled ? "text-[var(--color-muted)] line-through" : ""}`}>{order.partnerName}</h3>
@@ -480,14 +543,14 @@ function OrderCard({
             케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개 · {formatKRW(order.grandTotal)}
           </p>
         </div>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-semibold ${
-            canceled ? "bg-[#f8e4e4] text-[var(--color-strawberry)]" : "bg-[var(--color-paper)]"
-          }`}
-        >
-          {order.status}
-        </span>
+        <DepositStatusBadge order={order} />
       </div>
+      {reported ? (
+        <p className="mt-2 rounded-2xl bg-white px-3 py-2 text-sm text-[var(--color-amber-dark)]">
+          입금 확인 요청 · {order.depositDepositorName || order.partnerName}
+          {order.depositReportedAt ? ` · ${formatKstDateTime(order.depositReportedAt)}` : ""}
+        </p>
+      ) : null}
       <ul className="mt-2 text-sm text-[var(--color-cocoa)]">
         {order.items.map((item) => (
           <li key={item.menuItemId}>
@@ -497,6 +560,23 @@ function OrderCard({
         ))}
       </ul>
       <div className="mt-3 flex flex-wrap gap-2">
+        {awaiting ? (
+          <button
+            type="button"
+            disabled={confirmingDeposit}
+            onClick={async () => {
+              setConfirmingDeposit(true);
+              try {
+                await onConfirmDeposit(order.id);
+              } finally {
+                setConfirmingDeposit(false);
+              }
+            }}
+            className="pressable min-h-11 rounded-2xl bg-[var(--color-amber)] px-4 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {confirmingDeposit ? "확인 중..." : "입금 확인 · 발주 확정"}
+          </button>
+        ) : null}
         {next ? (
           <button
             type="button"
@@ -514,12 +594,13 @@ function OrderCard({
               setConfirming(true);
               return;
             }
+            if (status === "입금 대기") return;
             void onChangeStatus(order.id, status);
           }}
           className="min-h-11 rounded-2xl border border-[var(--color-line-strong)] bg-[var(--color-paper)] px-3 text-sm"
           aria-label={`${order.partnerName} 발주 상태`}
         >
-          {STATUSES.map((status) => (
+          {(awaiting ? (["입금 대기", "취소"] as OrderStatus[]) : STATUSES).map((status) => (
             <option key={status}>{status}</option>
           ))}
         </select>
@@ -888,6 +969,96 @@ function MenuItemEditor({
         ) : null}
       </div>
     </li>
+  );
+}
+
+function DepositSettingsCard({
+  settings,
+  onSaved,
+  onError,
+  onNotice,
+}: {
+  settings: DepositSettings;
+  onSaved: (settings: DepositSettings) => void;
+  onError: (value: string) => void;
+  onNotice: (value: string) => void;
+}) {
+  const showToast = useToast();
+  const [bankName, setBankName] = useState(settings.bankName);
+  const [accountNumber, setAccountNumber] = useState(settings.accountNumber);
+  const [accountHolder, setAccountHolder] = useState(settings.accountHolder);
+  const [guideNote, setGuideNote] = useState(settings.guideNote);
+  const [saving, setSaving] = useState(false);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    onError("");
+    try {
+      const result = await api<{ settings: DepositSettings }>("/api/admin/deposit-settings", {
+        method: "PATCH",
+        body: JSON.stringify({ bankName, accountNumber, accountHolder, guideNote }),
+      });
+      onSaved(result.settings);
+      onNotice("입금 계좌를 저장했습니다.");
+      showToast("입금 계좌를 저장했습니다.");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "입금 계좌를 저장하지 못했습니다.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="card-surface space-y-3 p-4">
+      <div>
+        <h2 className="font-bold">입금 계좌 설정</h2>
+        <p className="mt-1 text-sm text-[var(--color-cocoa)]">
+          거래처가 선입금할 계좌입니다. 비워 두면 거래처 화면에 사장님께 확인하라는 안내가 표시됩니다.
+        </p>
+      </div>
+      <label className="block text-sm font-semibold">
+        은행명
+        <input
+          value={bankName}
+          onChange={(event) => setBankName(event.target.value.slice(0, 40))}
+          className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-3"
+        />
+      </label>
+      <label className="block text-sm font-semibold">
+        계좌번호
+        <input
+          value={accountNumber}
+          onChange={(event) => setAccountNumber(event.target.value.slice(0, 40))}
+          inputMode="numeric"
+          className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-3"
+        />
+      </label>
+      <label className="block text-sm font-semibold">
+        예금주
+        <input
+          value={accountHolder}
+          onChange={(event) => setAccountHolder(event.target.value.slice(0, 40))}
+          className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-3"
+        />
+      </label>
+      <label className="block text-sm font-semibold">
+        추가 안내
+        <input
+          value={guideNote}
+          onChange={(event) => setGuideNote(event.target.value.slice(0, 200))}
+          placeholder="예: 입금 시 카페명으로 입금해 주세요"
+          className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-3"
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={saving}
+        className="min-h-12 w-full rounded-2xl bg-[var(--color-espresso)] font-semibold text-white disabled:opacity-60"
+      >
+        {saving ? "저장 중..." : "입금 계좌 저장"}
+      </button>
+    </form>
   );
 }
 

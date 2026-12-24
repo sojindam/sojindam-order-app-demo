@@ -1,4 +1,5 @@
-import { getOrder, replaceOrder, updateOrderStatus } from "@/lib/db";
+import { cancelPartnerOrder, getDepositSettings, getOrder, replaceOrder } from "@/lib/db";
+import { isPartnerEditable } from "@/lib/deposit";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { resolveOrderItems } from "@/lib/orders";
@@ -13,7 +14,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if (!order || order.partnerId !== auth.partner.id) {
     return jsonError("발주를 찾을 수 없습니다.", 404);
   }
-  return jsonOk({ ok: true, order });
+  return jsonOk({ ok: true, order, deposit: await getDepositSettings() });
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -28,8 +29,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!order || order.partnerId !== auth.partner.id) {
     return jsonError("발주를 찾을 수 없습니다.", 404);
   }
-  if (order.status !== "접수됨") {
-    return jsonError("접수됨 상태의 발주만 수정할 수 있습니다.", 409);
+  if (!isPartnerEditable(order.status)) {
+    return jsonError("입금 대기 또는 접수됨 상태의 발주만 수정할 수 있습니다.", 409);
   }
 
   const parsed = orderWriteSchema.safeParse(await readJson(request));
@@ -46,6 +47,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     vatAmount: resolved.totals.vatAmount,
     grandTotal: resolved.totals.grandTotal,
     items: resolved.lines,
+    depositDepositorName: parsed.data.depositorName ?? order.depositDepositorName,
   });
   await notifyOrderEvent("order_updated", updated);
   return jsonOk({ ok: true, order: updated });
@@ -61,10 +63,11 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     return jsonError("발주를 찾을 수 없습니다.", 404);
   }
 
-  if (order.status !== "접수됨" && order.status !== "확인완료") {
+  const result = await cancelPartnerOrder(id, auth.partner.id);
+  if (!result.ok && result.reason === "missing") return jsonError("발주를 찾을 수 없습니다.", 404);
+  if (!result.ok) {
     return jsonError("납품완료되었거나 이미 취소된 발주는 취소할 수 없습니다.", 409);
   }
-  const updated = await updateOrderStatus(id, "취소");
-  if (updated) await notifyOrderEvent("order_canceled", updated);
-  return jsonOk({ ok: true, order: updated });
+  await notifyOrderEvent("order_canceled", result.order);
+  return jsonOk({ ok: true, order: result.order });
 }

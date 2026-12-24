@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { PartnerNav } from "@/components/partner-nav";
 import { api } from "@/lib/client";
+import { isConfirmedLedgerStatus } from "@/lib/deposit";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatOrderItemSummary, sortOrderItems } from "@/lib/format";
 import type { OrderRecord, SettlementItemRow } from "@/lib/types";
 
@@ -40,7 +41,7 @@ export function OrderSummary() {
   const monthOrders = useMemo(
     () =>
       orders
-        .filter((order) => order.status !== "취소" && order.deliveryDate.startsWith(month))
+        .filter((order) => isConfirmedLedgerStatus(order.status) && order.deliveryDate.startsWith(month))
         .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || a.createdAt.localeCompare(b.createdAt)),
     [month, orders],
   );
@@ -85,7 +86,7 @@ export function OrderSummary() {
     <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-5 pb-28">
       <p className="text-xs font-semibold text-[var(--color-amber-dark)]">소진담 서산점</p>
       <h1 className="text-2xl font-bold">월별 합계</h1>
-      <p className="mt-1 text-sm text-[var(--color-cocoa)]">취소된 발주는 합계에서 빠집니다. 쿠키는 부가세 0원입니다.</p>
+      <p className="mt-1 text-sm text-[var(--color-cocoa)]">입금 확인된 발주만 합계에 들어갑니다. 쿠키는 부가세 0원입니다.</p>
 
       <label className="mt-4 block text-sm font-semibold">
         정산 월

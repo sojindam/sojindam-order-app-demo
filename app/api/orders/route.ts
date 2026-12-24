@@ -1,4 +1,4 @@
-import { findOpenOrder, insertOrder, listPartnerOrders, replaceOrder } from "@/lib/db";
+import { findOpenOrder, getDepositSettings, insertOrder, listPartnerOrders, replaceOrder } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { resolveOrderItems } from "@/lib/orders";
@@ -8,7 +8,11 @@ import { firstZodError, orderWriteSchema } from "@/lib/validations";
 export async function GET() {
   const auth = await requirePartnerSession();
   if (!auth) return jsonError("로그인이 필요합니다.", 401);
-  return jsonOk({ ok: true, orders: await listPartnerOrders(auth.partner.id) });
+  return jsonOk({
+    ok: true,
+    orders: await listPartnerOrders(auth.partner.id),
+    deposit: await getDepositSettings(),
+  });
 }
 
 export async function POST(request: Request) {
@@ -35,6 +39,7 @@ export async function POST(request: Request) {
     vatAmount: resolved.totals.vatAmount,
     grandTotal: resolved.totals.grandTotal,
     items: resolved.lines,
+    depositDepositorName: parsed.data.depositorName ?? auth.partner.name,
   };
 
   const order = existing
@@ -43,5 +48,5 @@ export async function POST(request: Request) {
 
   await notifyOrderEvent(existing ? "order_updated" : "order_created", order);
 
-  return jsonOk({ ok: true, order, updated: Boolean(existing) });
+  return jsonOk({ ok: true, order, updated: Boolean(existing), deposit: await getDepositSettings() });
 }

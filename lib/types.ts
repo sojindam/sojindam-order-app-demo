@@ -1,4 +1,4 @@
-export type OrderStatus = "접수됨" | "확인완료" | "납품완료" | "취소";
+export type OrderStatus = "입금 대기" | "접수됨" | "확인완료" | "납품완료" | "취소";
 
 export type MenuUnit = "판" | "개";
 
@@ -74,7 +74,17 @@ export type OrderRecord = {
   grandTotal: number;
   createdAt: string;
   updatedAt: string;
+  depositReportedAt: string | null;
+  depositDepositorName: string | null;
+  depositConfirmedAt: string | null;
   items: OrderLine[];
+};
+
+export type DepositSettings = {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  guideNote: string;
 };
 
 export type ProductionRow = {
@@ -125,7 +135,7 @@ export type MonthlySettlement = {
   itemTotals: SettlementItemRow[];
 };
 
-export type OrderNotifyEvent = "order_created" | "order_updated" | "order_canceled";
+export type OrderNotifyEvent = "order_created" | "order_updated" | "order_canceled" | "deposit_reported";
 
 export type NotificationRecord = {
   id: string;

@@ -3,9 +3,11 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { CakeThumb } from "@/components/cake-thumb";
+import { DepositPanel, DepositStatusBadge } from "@/components/deposit-panel";
 import { OPEN_CHECKOUT_EVENT, PartnerNav } from "@/components/partner-nav";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
+import { isPartnerCancelable } from "@/lib/deposit";
 import {
   DEFAULT_ORDER_CUTOFF,
   formatCutoffLabel,
@@ -17,7 +19,9 @@ import {
 import { formatKakaoOrder } from "@/lib/kakao";
 import { previewTotals } from "@/lib/pricing";
 import { MENU_CATEGORIES } from "@/lib/seed";
-import type { MenuItem, OrderRecord } from "@/lib/types";
+import type { DepositSettings, MenuItem, OrderRecord } from "@/lib/types";
+
+const EMPTY_DEPOSIT: DepositSettings = { bankName: "", accountNumber: "", accountHolder: "", guideNote: "" };
 
 type SessionPartner = { id: string; name: string };
 
@@ -50,6 +54,8 @@ export function OrderApp() {
   const [cancelingReceipt, setCancelingReceipt] = useState(false);
   const [copied, setCopied] = useState(false);
   const [cutoff, setCutoff] = useState(DEFAULT_ORDER_CUTOFF);
+  const [deposit, setDeposit] = useState<DepositSettings>(EMPTY_DEPOSIT);
+  const [depositorName, setDepositorName] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -73,14 +79,17 @@ export function OrderApp() {
         }
         if (cancelled) return;
         setPartner(session.session.partner);
+        setDepositorName(session.session.partner.name);
 
         const [menuData, orderData] = await Promise.all([
-          api<{ items: MenuItem[]; cutoff?: string }>("/api/menu"),
-          api<{ orders: OrderRecord[] }>("/api/orders"),
+          api<{ items: MenuItem[]; cutoff?: string; deposit?: DepositSettings }>("/api/menu"),
+          api<{ orders: OrderRecord[]; deposit?: DepositSettings }>("/api/orders"),
         ]);
         if (cancelled) return;
         setMenu(menuData.items);
         if (menuData.cutoff) setCutoff(menuData.cutoff);
+        if (menuData.deposit) setDeposit(menuData.deposit);
+        else if (orderData.deposit) setDeposit(orderData.deposit);
         setPastOrders(orderData.orders);
 
         if (editId) {
@@ -196,7 +205,7 @@ export function OrderApp() {
       const items = Object.entries(quantities)
         .filter(([, quantity]) => quantity > 0)
         .map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
-      const payload = { deliveryDate, note, items };
+      const payload = { deliveryDate, note, items, depositorName: depositorName.trim() || partner?.name };
       const data = editId
         ? await api<{ order: OrderRecord }>(`/api/orders/${editId}`, {
             method: "PATCH",
@@ -244,7 +253,10 @@ export function OrderApp() {
           {receipt.status === "취소" ? "발주가 취소되었습니다" : "발주가 접수되었습니다"}
         </p>
         {error ? <p className="mt-2 text-sm text-[var(--color-strawberry)]">{error}</p> : null}
-        <h1 className="mt-1 text-2xl font-bold">발주 확인서</h1>
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold">발주 확인서</h1>
+          <DepositStatusBadge order={receipt} />
+        </div>
         <section className="card-surface mt-4 p-5">
           <p className="text-sm text-[var(--color-cocoa)]">{receipt.partnerName}</p>
           <p className="text-lg font-semibold">{formatDeliveryDate(receipt.deliveryDate)} 납품</p>
@@ -272,6 +284,7 @@ export function OrderApp() {
             <p className="text-lg font-bold tabular">합계 {formatKRW(receipt.grandTotal)}</p>
           </div>
         </section>
+        <DepositPanel order={receipt} deposit={deposit} onOrder={setReceipt} />
         <button
           type="button"
           onClick={copyKakao}
@@ -281,7 +294,7 @@ export function OrderApp() {
         </button>
         {receipt.status === "취소" ? (
           <p className="mt-4 text-sm font-semibold text-[var(--color-strawberry)]">이 발주는 취소되었습니다.</p>
-        ) : (
+        ) : isPartnerCancelable(receipt.status) ? (
           <button
             type="button"
             onClick={() => setConfirmReceiptCancel(true)}
@@ -289,8 +302,8 @@ export function OrderApp() {
           >
             발주 취소
           </button>
-        )}
-        {confirmReceiptCancel && receipt.status !== "취소" ? (
+        ) : null}
+        {confirmReceiptCancel && isPartnerCancelable(receipt.status) ? (
           <div className="mt-3 rounded-2xl bg-[var(--color-highlight)] p-3">
             <p className="text-sm font-semibold">이 발주를 취소할까요?</p>
             <div className="mt-3 flex gap-2">
@@ -558,6 +571,20 @@ export function OrderApp() {
               <p>부가세 {formatKRW(totals.vatAmount)}</p>
               <p className="text-lg font-bold tabular">합계 {formatKRW(totals.grandTotal)}</p>
             </div>
+            <p className="mt-3 rounded-2xl bg-[var(--color-highlight)] px-3 py-2 text-sm text-[var(--color-cocoa)]">
+              입금 확인 후 발주가 확정됩니다.
+            </p>
+            <label className="mt-4 block text-sm font-semibold" htmlFor="depositor-name">
+              입금자명
+            </label>
+            <input
+              id="depositor-name"
+              value={depositorName}
+              maxLength={40}
+              onChange={(event) => setDepositorName(event.target.value.slice(0, 40))}
+              placeholder={partner?.name ?? "카페명"}
+              className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-4 text-base"
+            />
             {error ? <p className="mt-3 text-sm text-[var(--color-strawberry)]">{error}</p> : null}
             <button
               type="button"
