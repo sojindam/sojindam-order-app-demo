@@ -25,6 +25,9 @@ export const DEFAULT_CAKE_PHOTOS: Record<string, string> = {
   "딸기 생크림 1호": "/cakes/strawberry-cream.jpg",
   "생크림": "/cakes/fresh-cream.jpg",
   "생크림 1호": "/cakes/fresh-cream.jpg",
+  "돼지바": "/cakes/dwaejiba.jpg",
+  "돼지바 1호": "/cakes/dwaejiba.jpg",
+  "쿠키": "/cakes/cookie.jpg",
 };
 
 export const MAX_MENU_IMAGE_URL_LENGTH = 400_000;
