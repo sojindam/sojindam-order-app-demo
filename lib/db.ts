@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { hashSecret, randomId, randomSecret, verifySecret } from "@/lib/crypto";
+import { defaultCakePhoto, normalizeMenuImageUrl } from "@/lib/menu-images";
 import { DEFAULT_ADMIN_PIN, SEED_MENU, SEED_PARTNERS } from "@/lib/seed";
 import {
   ensureSqlReady,
@@ -50,6 +51,7 @@ function asMenuItem(row: SqlRow): MenuItem {
     available: Number(row.available) === 1,
     isSoldOut: Number(row.sold_out ?? 0) === 1,
     sortOrder: Number(row.sort_order),
+    imageUrl: row.image_url == null || row.image_url === "" ? null : String(row.image_url),
   };
 }
 
@@ -93,6 +95,7 @@ async function migrate() {
       available INTEGER NOT NULL DEFAULT 1,
       sold_out INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL,
+      image_url TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -173,6 +176,17 @@ async function migrate() {
     CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_created ON webhook_deliveries(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      last_error_at TEXT
+    );
   `);
 
   if (getDbKind() === "sqlite") {
@@ -190,6 +204,13 @@ async function migrate() {
         [nowIso(), "초코생딸기"],
       );
     }
+    const menuColumnsAfterSoldOut = await query("PRAGMA table_info(menu_items)");
+    if (!menuColumnsAfterSoldOut.some((column) => column.name === "image_url")) {
+      await exec("ALTER TABLE menu_items ADD COLUMN image_url TEXT");
+    }
+  } else {
+    await exec("ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS sold_out INTEGER NOT NULL DEFAULT 0");
+    await exec("ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT");
   }
 }
 
@@ -231,9 +252,20 @@ async function ensureCatalogMenu() {
     if (!existing) {
       await execute(
         `INSERT INTO menu_items
-          (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)`,
-        [randomId(), item.name, item.category, item.unitPrice, item.unit, item.vatRate, index + 1, stamp, stamp],
+          (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, image_url, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
+        [
+          randomId(),
+          item.name,
+          item.category,
+          item.unitPrice,
+          item.unit,
+          item.vatRate,
+          index + 1,
+          defaultCakePhoto(item.name),
+          stamp,
+          stamp,
+        ],
       );
       continue;
     }
@@ -285,9 +317,20 @@ async function seedIfNeeded() {
     for (const [index, item] of SEED_MENU.entries()) {
       await execute(
         `INSERT INTO menu_items
-          (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)`,
-        [randomId(), item.name, item.category, item.unitPrice, item.unit, item.vatRate, index + 1, stamp, stamp],
+          (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, image_url, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
+        [
+          randomId(),
+          item.name,
+          item.category,
+          item.unitPrice,
+          item.unit,
+          item.vatRate,
+          index + 1,
+          defaultCakePhoto(item.name),
+          stamp,
+          stamp,
+        ],
       );
     }
   }
@@ -320,12 +363,27 @@ async function backfillPartnerCodes() {
   }
 }
 
+async function applyDefaultCakePhotos() {
+  if (await getSetting("default_cake_photos_v1")) return;
+  const stamp = nowIso();
+  const rows = await query("SELECT id, name, image_url FROM menu_items");
+  for (const row of rows) {
+    const current = row.image_url == null ? "" : String(row.image_url);
+    if (current) continue;
+    const photo = defaultCakePhoto(String(row.name));
+    if (!photo) continue;
+    await execute("UPDATE menu_items SET image_url = ?, updated_at = ? WHERE id = ?", [photo, stamp, String(row.id)]);
+  }
+  await setSetting("default_cake_photos_v1", "1");
+}
+
 async function initializeDatabase() {
   await migrate();
   await seedIfNeeded();
   await migrateMenuCategories();
   await dedupeStrawberryNutella();
   await ensureCatalogMenu();
+  await applyDefaultCakePhotos();
   await migrateOrderCutoff();
 }
 
@@ -584,15 +642,17 @@ export async function createMenuItem(input: {
   vatRate: number;
   available: boolean;
   isSoldOut?: boolean;
+  imageUrl?: string | null;
 }): Promise<MenuItem> {
   await ensureDb();
   const id = randomId();
   const stamp = nowIso();
   const maxSort = await queryOne("SELECT COALESCE(MAX(sort_order), 0) AS max FROM menu_items");
+  const image = normalizeMenuImageUrl(input.imageUrl ?? defaultCakePhoto(input.name));
   await execute(
     `INSERT INTO menu_items
-      (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, image_url, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.name,
@@ -603,6 +663,7 @@ export async function createMenuItem(input: {
       input.available ? 1 : 0,
       input.isSoldOut ? 1 : 0,
       Number(maxSort?.max ?? 0) + 1,
+      image.ok ? image.value : defaultCakePhoto(input.name),
       stamp,
       stamp,
     ],
@@ -621,13 +682,20 @@ export async function updateMenuItem(
     available: boolean;
     isSoldOut: boolean;
     sortOrder: number;
+    imageUrl: string | null;
   }>,
 ): Promise<MenuItem | null> {
   const current = await getMenuItem(id);
   if (!current) return null;
+  let nextImage = current.imageUrl;
+  if (patch.imageUrl !== undefined) {
+    const parsed = normalizeMenuImageUrl(patch.imageUrl);
+    if (!parsed.ok) throw new Error(parsed.message);
+    nextImage = parsed.value;
+  }
   await execute(
     `UPDATE menu_items
-     SET name = ?, category = ?, unit_price = ?, unit = ?, vat_rate = ?, available = ?, sold_out = ?, sort_order = ?, updated_at = ?
+     SET name = ?, category = ?, unit_price = ?, unit = ?, vat_rate = ?, available = ?, sold_out = ?, sort_order = ?, image_url = ?, updated_at = ?
      WHERE id = ?`,
     [
       patch.name ?? current.name,
@@ -638,6 +706,7 @@ export async function updateMenuItem(
       (patch.available ?? current.available) ? 1 : 0,
       (patch.isSoldOut ?? current.isSoldOut) ? 1 : 0,
       patch.sortOrder ?? current.sortOrder,
+      nextImage,
       nowIso(),
       id,
     ],
@@ -1156,4 +1225,88 @@ export async function listWebhookDeliveries(limit = 10): Promise<WebhookDelivery
     error: String(row.error ?? ""),
     createdAt: String(row.created_at),
   }));
+}
+
+export type PushSubscriptionRecord = {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+  createdAt: string;
+  lastSeenAt: string;
+  lastErrorAt: string | null;
+};
+
+function asPushSubscription(row: SqlRow): PushSubscriptionRecord {
+  return {
+    id: String(row.id),
+    endpoint: String(row.endpoint),
+    p256dh: String(row.p256dh),
+    auth: String(row.auth),
+    userAgent: String(row.user_agent ?? ""),
+    createdAt: String(row.created_at),
+    lastSeenAt: String(row.last_seen_at),
+    lastErrorAt: row.last_error_at == null || row.last_error_at === "" ? null : String(row.last_error_at),
+  };
+}
+
+export async function listPushSubscriptions(): Promise<PushSubscriptionRecord[]> {
+  await ensureDb();
+  return (await query("SELECT * FROM push_subscriptions ORDER BY created_at DESC")).map(asPushSubscription);
+}
+
+export async function countPushSubscriptions(): Promise<number> {
+  await ensureDb();
+  const row = await queryOne("SELECT COUNT(*) AS count FROM push_subscriptions");
+  return Number(row?.count ?? 0);
+}
+
+export async function upsertPushSubscription(input: {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+}): Promise<PushSubscriptionRecord> {
+  await ensureDb();
+  const stamp = nowIso();
+  const existing = await queryOne("SELECT id, created_at FROM push_subscriptions WHERE endpoint = ?", [input.endpoint]);
+  if (existing) {
+    await execute(
+      `UPDATE push_subscriptions
+       SET p256dh = ?, auth = ?, user_agent = ?, last_seen_at = ?, last_error_at = NULL
+       WHERE endpoint = ?`,
+      [input.p256dh, input.auth, input.userAgent, stamp, input.endpoint],
+    );
+  } else {
+    await execute(
+      `INSERT INTO push_subscriptions
+        (id, endpoint, p256dh, auth, user_agent, created_at, last_seen_at, last_error_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+      [randomId(), input.endpoint, input.p256dh, input.auth, input.userAgent, stamp, stamp],
+    );
+  }
+  const row = await queryOne("SELECT * FROM push_subscriptions WHERE endpoint = ?", [input.endpoint]);
+  return asPushSubscription(row!);
+}
+
+export async function deletePushSubscription(endpoint: string): Promise<boolean> {
+  await ensureDb();
+  const existing = await queryOne("SELECT id FROM push_subscriptions WHERE endpoint = ?", [endpoint]);
+  if (!existing) return false;
+  await execute("DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint]);
+  return true;
+}
+
+export async function markPushSubscriptionSeen(endpoint: string) {
+  await ensureDb();
+  await execute("UPDATE push_subscriptions SET last_seen_at = ?, last_error_at = NULL WHERE endpoint = ?", [
+    nowIso(),
+    endpoint,
+  ]);
+}
+
+export async function markPushSubscriptionError(endpoint: string) {
+  await ensureDb();
+  await execute("UPDATE push_subscriptions SET last_error_at = ? WHERE endpoint = ?", [nowIso(), endpoint]);
 }

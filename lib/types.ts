@@ -36,6 +36,7 @@ export type MenuItem = {
   available: boolean;
   isSoldOut: boolean;
   sortOrder: number;
+  imageUrl: string | null;
 };
 
 export type OrderLine = {

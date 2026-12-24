@@ -56,3 +56,13 @@ npm start
 `DATABASE_URL`이 설정되면 Neon 같은 PostgreSQL에 연결합니다. 연결 문자열은 환경변수로만 넣고 저장소에 커밋하지 않습니다. 값이 없으면 첫 실행 시 `data/sojindam.sqlite`에 메뉴, 데모 거래처, 관리자 PIN 해시가 생성됩니다. `data/`에 쓸 수 없으면 OS 임시 폴더의 `sojindam-data`를 사용합니다. 경로는 `SOJINDAM_DB_PATH`로 바꿀 수 있습니다.
 
 로그인 세션과 요청 제한은 DB에 저장되어 서버가 재시작돼도 유지됩니다. `/api/health`는 현재 DB 종류만 `"db": "postgres"` 또는 `"sqlite"`로 알려 줍니다.
+
+## 앱 푸시 알림
+
+사장님 아이폰 홈 화면 앱으로 잠금화면 푸시를 보내려면 Render 환경변수에 아래 세 값을 넣습니다. 값이 없으면 앱은 그대로 동작하고, 알림 설정 화면에 `서버 키 미설정`이 표시됩니다.
+
+- `VAPID_PUBLIC_KEY`
+- `VAPID_PRIVATE_KEY`
+- `VAPID_SUBJECT` (예: `https://sojindam-order-app.onrender.com`)
+
+키는 `npx web-push generate-vapid-keys`로 만들 수 있습니다. 비공개 키는 저장소에 커밋하지 않습니다. 아이폰에서는 Safari 공유 버튼으로 홈 화면에 추가한 뒤, 홈 화면의 소진담 앱에서 `이 폰 푸시 알림 켜기`를 눌러야 합니다.

@@ -6,7 +6,7 @@ const csp = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'" + (isDev ? " 'unsafe-eval'" : ""),
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' blob: data:",
+  "img-src 'self' blob: data: https:",
   "font-src 'self' data:",
   "connect-src 'self'",
   "worker-src 'self'",
@@ -32,7 +32,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   cacheComponents: false,
   partialPrefetching: false,
-  serverExternalPackages: ["node:sqlite", "pg"],
+  serverExternalPackages: ["node:sqlite", "pg", "web-push"],
   turbopack: {
     rules: {
       "*.css": {

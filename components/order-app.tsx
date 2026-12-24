@@ -113,6 +113,8 @@ export function OrderApp() {
     return matchCategory && matchQuery;
   });
   const selectedCount = totals.cakePans + totals.cookieCount;
+  const selectedItems = menu.filter((item) => (quantities[item.id] ?? 0) > 0);
+  const menuById = useMemo(() => new Map(menu.map((item) => [item.id, item])), [menu]);
   const cutoffLabel = formatCutoffLabel(cutoff);
 
   function openCheckout() {
@@ -249,10 +251,13 @@ export function OrderApp() {
           <p className="mt-4 text-xs text-[var(--color-muted)]">케이크는 부가세 별도, 쿠키는 부가세 0원입니다.</p>
           <ul className="mt-2 space-y-2">
             {receipt.items.map((item) => (
-              <li key={item.menuItemId} className="flex items-center justify-between text-sm">
-                <span>
-                  {item.name} {item.quantity}
-                  {item.unit}
+              <li key={item.menuItemId} className="flex items-center justify-between gap-3 text-sm">
+                <span className="flex min-w-0 items-center gap-2">
+                  <CakeThumb name={item.name} imageUrl={menuById.get(item.menuItemId)?.imageUrl} size="sm" />
+                  <span>
+                    {item.name} {item.quantity}
+                    {item.unit}
+                  </span>
                 </span>
                 <span className="tabular">{formatKRW(item.lineTotal)}</span>
               </li>
@@ -424,7 +429,7 @@ export function OrderApp() {
               return (
                 <li key={item.id} className={`card-surface p-3.5 ${soldOut ? "opacity-60" : ""}`}>
                   <div className="flex items-center gap-3">
-                    <CakeThumb category={item.category} name={item.name} />
+                    <CakeThumb name={item.name} imageUrl={item.imageUrl} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-xs text-[var(--color-muted)]">{item.category}</p>
@@ -531,6 +536,20 @@ export function OrderApp() {
               placeholder="예: 오후 2시 이전 납품"
             />
 
+            <ul className="mt-4 space-y-2">
+              {selectedItems.map((item) => (
+                <li key={item.id} className="flex items-center justify-between gap-3 rounded-2xl bg-white px-3 py-2 text-sm">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <CakeThumb name={item.name} imageUrl={item.imageUrl} size="sm" />
+                    <span className="truncate">
+                      {item.name} {quantities[item.id]}
+                      {item.unit}
+                    </span>
+                  </span>
+                  <span className="tabular">{formatKRW(item.unitPrice * (quantities[item.id] ?? 0))}</span>
+                </li>
+              ))}
+            </ul>
             <div className="mt-4 space-y-1 rounded-2xl bg-white px-4 py-3 text-sm">
               <p>
                 케이크 {totals.cakePans}판 · 쿠키 {totals.cookieCount}개

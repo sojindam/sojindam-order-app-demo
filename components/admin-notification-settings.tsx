@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { AdminPushSettings } from "@/components/admin-push-settings";
 import { api } from "@/lib/client";
 import type { NotificationSettings, WebhookDeliveryLog } from "@/lib/types";
 
@@ -95,6 +96,7 @@ export function AdminNotificationSettings({
 
   return (
     <section className="space-y-4">
+      <AdminPushSettings onError={onError} onNotice={onNotice} />
       <form onSubmit={save} className="space-y-4 card-surface p-4">
         <div>
           <h2 className="text-lg font-bold">즉시 알림 설정</h2>

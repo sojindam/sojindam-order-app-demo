@@ -1,4 +1,4 @@
-const CACHE = "sojindam-shell-v2";
+const CACHE = "sojindam-shell-v3";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -25,5 +25,49 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/")) return;
   event.respondWith(
     fetch(request).catch(() => caches.match(request).then((cached) => cached || caches.match("/"))),
+  );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = { title: "소진담 발주", body: "새 알림이 있습니다.", url: "/admin", tag: "sojindam-order" };
+  try {
+    const parsed = event.data ? event.data.json() : null;
+    if (parsed && typeof parsed === "object") {
+      payload = {
+        title: typeof parsed.title === "string" && parsed.title ? parsed.title : payload.title,
+        body: typeof parsed.body === "string" && parsed.body ? parsed.body : payload.body,
+        url: typeof parsed.url === "string" && parsed.url.startsWith("/") ? parsed.url : "/admin",
+        tag: typeof parsed.tag === "string" && parsed.tag ? parsed.tag : payload.tag,
+      };
+    }
+  } catch {
+    const text = event.data ? event.data.text() : "";
+    if (text) payload.body = text.slice(0, 120);
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      tag: payload.tag,
+      data: { url: payload.url || "/admin" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url || "/admin";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ("focus" in client && client.url.includes("/admin")) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      return undefined;
+    }),
   );
 });

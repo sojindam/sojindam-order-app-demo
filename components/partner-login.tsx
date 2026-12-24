@@ -74,7 +74,7 @@ export function PartnerLogin() {
       <div className="card-surface px-5 py-7">
         <div className="mb-6 text-center">
           <div className="mb-4 flex justify-center">
-            <CakeThumb category="딸기" name="딸기 생크림" />
+            <CakeThumb name="딸기 티라미수" imageUrl="/cakes/strawberry-tiramisu.jpg" />
           </div>
           <p className="text-[11px] font-semibold tracking-[0.22em] text-[var(--color-caramel)]">SOJINDAM</p>
           <h1 className="mt-2 text-[28px] font-bold leading-tight">소진담 서산점</h1>

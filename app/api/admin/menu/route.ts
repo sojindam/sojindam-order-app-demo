@@ -1,6 +1,7 @@
 import { createMenuItem, listMenu } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
 import { requireAdminSession } from "@/lib/session";
+import { normalizeMenuImageUrl } from "@/lib/menu-images";
 import { firstZodError, menuCreateSchema } from "@/lib/validations";
 
 export async function GET() {
@@ -17,6 +18,12 @@ export async function POST(request: Request) {
   const parsed = menuCreateSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
-  const item = await createMenuItem(parsed.data);
+  const imageUrl = parsed.data.imageUrl === undefined ? undefined : normalizeMenuImageUrl(parsed.data.imageUrl);
+  if (imageUrl && !imageUrl.ok) return jsonError(imageUrl.message);
+
+  const item = await createMenuItem({
+    ...parsed.data,
+    imageUrl: imageUrl ? imageUrl.value : undefined,
+  });
   return jsonOk({ ok: true, item });
 }
