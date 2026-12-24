@@ -7,6 +7,7 @@ import { AdminNotificationSettings } from "@/components/admin-notification-setti
 import { CakeThumb } from "@/components/cake-thumb";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
+import { compressMenuPhoto, parseKrwInput } from "@/lib/compress-image";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, seoulNowParts, tomorrowSeoul } from "@/lib/format";
 import { MENU_CATEGORIES } from "@/lib/seed";
 import type { DailySummary, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord, SettlementItemRow } from "@/lib/types";
@@ -672,7 +673,19 @@ function MenuManager({
     try {
       await api(`/api/admin/menu/${item.id}`, { method: "PATCH", body: JSON.stringify(patch) });
       await onReload();
-      onNotice(patch.isSoldOut === undefined ? "메뉴를 저장했습니다." : patch.isSoldOut ? `${item.name}을(를) 품절 처리했습니다.` : `${item.name}을(를) 판매중으로 바꿨습니다.`);
+      onNotice(
+        patch.isSoldOut !== undefined
+          ? patch.isSoldOut
+            ? `${item.name}을(를) 품절 처리했습니다.`
+            : `${item.name}을(를) 판매중으로 바꿨습니다.`
+          : patch.unitPrice !== undefined
+            ? `${item.name} 단가를 저장했습니다.`
+            : patch.imageUrl === null
+              ? `${item.name} 사진을 삭제했습니다.`
+              : patch.imageUrl
+                ? `${item.name} 사진을 저장했습니다.`
+                : "메뉴를 저장했습니다.",
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : "저장하지 못했습니다.");
     }
@@ -682,13 +695,18 @@ function MenuManager({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const unit = String(form.get("unit")) as "판" | "개";
+    const parsedPrice = parseKrwInput(String(form.get("unitPrice") ?? ""));
+    if (!parsedPrice.ok) {
+      onError(parsedPrice.message);
+      return;
+    }
     try {
       await api("/api/admin/menu", {
         method: "POST",
         body: JSON.stringify({
           name: String(form.get("name")),
           category: String(form.get("category")),
-          unitPrice: Number(form.get("unitPrice")),
+          unitPrice: parsedPrice.value,
           unit,
           vatRate: unit === "개" ? 0 : 0.1,
           available: true,
@@ -713,7 +731,7 @@ function MenuManager({
             </option>
           ))}
         </select>
-        <input name="unitPrice" required type="number" placeholder="단가" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
+        <input name="unitPrice" required inputMode="numeric" pattern="[0-9]*" placeholder="단가" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3" />
         <select name="unit" className="min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-3">
           <option value="판">판</option>
           <option value="개">개</option>
@@ -740,49 +758,136 @@ function MenuManager({
       ) : null}
       <ul className="space-y-3">
         {visibleMenu.map((item) => (
-          <li key={item.id} className={`card-surface p-4 ${item.isSoldOut ? "bg-[#fff1ee]" : "bg-white"}`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <CakeThumb category={item.category} name={item.name} />
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-semibold">{item.name}</p>
-                    {item.isSoldOut ? (
-                      <span className="rounded-full bg-[#f3e4e4] px-2 py-0.5 text-xs font-bold text-[var(--color-strawberry)]">품절</span>
-                    ) : null}
-                  </div>
-                  <p className="text-sm text-[var(--color-cocoa)]">
-                    {item.category} · {item.unit} · 부가세 {item.vatRate === 0 ? "0%" : "10%"}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-pressed={item.isSoldOut}
-                onClick={() => save(item, { isSoldOut: !item.isSoldOut })}
-                className={`min-h-12 min-w-[88px] rounded-full px-4 text-sm font-semibold ${
-                  item.isSoldOut ? "bg-[#f3e4e4] text-[var(--color-strawberry)]" : "bg-[#e7f0e2] text-[var(--color-sage)]"
-                }`}
-              >
-                {item.isSoldOut ? "품절" : "판매중"}
-              </button>
-            </div>
-            <div className="mt-3 flex gap-2">
-              <input
-                type="number"
-                defaultValue={item.unitPrice}
-                className="min-h-11 w-36 rounded-2xl border border-[var(--color-line-strong)] px-3 tabular"
-                onBlur={(event) => {
-                  const unitPrice = Number(event.target.value);
-                  if (unitPrice !== item.unitPrice) save(item, { unitPrice });
-                }}
-              />
-              <span className="self-center text-sm text-[var(--color-muted)]">원</span>
-            </div>
-          </li>
+          <MenuItemEditor key={`${item.id}-${item.unitPrice}-${item.imageUrl ?? "none"}`} item={item} onSave={save} onError={onError} />
         ))}
       </ul>
     </section>
+  );
+}
+
+function MenuItemEditor({
+  item,
+  onSave,
+  onError,
+}: {
+  item: MenuItem;
+  onSave: (item: MenuItem, patch: Partial<MenuItem>) => Promise<void>;
+  onError: (value: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [price, setPrice] = useState(String(item.unitPrice));
+  const [savingPrice, setSavingPrice] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+
+  async function savePrice() {
+    const parsed = parseKrwInput(price);
+    if (!parsed.ok) {
+      onError(parsed.message);
+      setPrice(String(item.unitPrice));
+      return;
+    }
+    if (parsed.value === item.unitPrice) return;
+    setSavingPrice(true);
+    try {
+      await onSave(item, { unitPrice: parsed.value });
+    } finally {
+      setSavingPrice(false);
+    }
+  }
+
+  async function onPickPhoto(file: File | undefined) {
+    if (!file) return;
+    setPhotoBusy(true);
+    onError("");
+    try {
+      const imageUrl = await compressMenuPhoto(file);
+      await onSave(item, { imageUrl });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "사진을 올리지 못했습니다.");
+    } finally {
+      setPhotoBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  return (
+    <li className={`card-surface p-4 ${item.isSoldOut ? "bg-[#fff1ee]" : "bg-white"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <CakeThumb name={item.name} imageUrl={item.imageUrl} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-semibold">{item.name}</p>
+              {item.isSoldOut ? (
+                <span className="rounded-full bg-[#f3e4e4] px-2 py-0.5 text-xs font-bold text-[var(--color-strawberry)]">품절</span>
+              ) : null}
+            </div>
+            <p className="text-sm text-[var(--color-cocoa)]">
+              {item.category} · {item.unit} · 부가세 {item.vatRate === 0 ? "0%" : "10%"}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-pressed={item.isSoldOut}
+          onClick={() => onSave(item, { isSoldOut: !item.isSoldOut })}
+          className={`min-h-12 min-w-[88px] rounded-full px-4 text-sm font-semibold ${
+            item.isSoldOut ? "bg-[#f3e4e4] text-[var(--color-strawberry)]" : "bg-[#e7f0e2] text-[var(--color-sage)]"
+          }`}
+        >
+          {item.isSoldOut ? "품절" : "판매중"}
+        </button>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor={`price-${item.id}`}>
+          {item.name} 단가
+        </label>
+        <input
+          id={`price-${item.id}`}
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={price}
+          onChange={(event) => setPrice(event.target.value.replace(/[^\d]/g, ""))}
+          className="min-h-11 w-32 rounded-2xl border border-[var(--color-line-strong)] px-3 tabular"
+        />
+        <span className="text-sm text-[var(--color-muted)]">원</span>
+        <button
+          type="button"
+          disabled={savingPrice}
+          onClick={() => void savePrice()}
+          className="min-h-11 rounded-2xl bg-[var(--color-espresso)] px-4 text-sm font-semibold text-white disabled:opacity-60"
+        >
+          {savingPrice ? "저장 중..." : "단가 저장"}
+        </button>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="sr-only"
+          onChange={(event) => void onPickPhoto(event.target.files?.[0])}
+        />
+        <button
+          type="button"
+          disabled={photoBusy}
+          onClick={() => fileRef.current?.click()}
+          className="min-h-11 rounded-2xl border border-[var(--color-line-strong)] bg-[var(--color-paper)] px-4 text-sm font-semibold disabled:opacity-60"
+        >
+          {photoBusy ? "사진 처리 중..." : item.imageUrl ? "사진 바꾸기" : "사진 올리기"}
+        </button>
+        {item.imageUrl ? (
+          <button
+            type="button"
+            disabled={photoBusy}
+            onClick={() => void onSave(item, { imageUrl: null })}
+            className="min-h-11 rounded-2xl px-4 text-sm font-semibold text-[var(--color-strawberry)] disabled:opacity-60"
+          >
+            사진 삭제
+          </button>
+        ) : null}
+      </div>
+    </li>
   );
 }
 

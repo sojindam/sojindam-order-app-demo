@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeMenuImageUrl } from "@/lib/menu-images";
 import { MENU_CATEGORIES } from "@/lib/seed";
 
 export const menuCategorySchema = z.enum(MENU_CATEGORIES);
@@ -35,25 +36,40 @@ export const orderStatusSchema = z.object({
   status: z.enum(["접수됨", "확인완료", "납품완료", "취소"]),
 });
 
+const unitPriceSchema = z
+  .number({ error: "단가는 숫자여야 합니다." })
+  .int("단가는 원 단위 정수여야 합니다.")
+  .min(0, "단가는 0원 이상이어야 합니다.")
+  .max(1_000_000, "단가는 1,000,000원까지 입력할 수 있습니다.");
+
+const menuImageUrlSchema = z.union([z.string(), z.null()]).superRefine((value, ctx) => {
+  const parsed = normalizeMenuImageUrl(value);
+  if (!parsed.ok) {
+    ctx.addIssue({ code: "custom", message: parsed.message });
+  }
+});
+
 export const menuCreateSchema = z.object({
   name: z.string().trim().min(1).max(40),
   category: menuCategorySchema,
-  unitPrice: z.number().int().min(0).max(1_000_000),
+  unitPrice: unitPriceSchema,
   unit: z.enum(["판", "개"]),
   vatRate: z.union([z.literal(0), z.literal(0.1)]),
   available: z.boolean().optional().default(true),
   isSoldOut: z.boolean().optional().default(false),
+  imageUrl: menuImageUrlSchema.optional(),
 });
 
 export const menuUpdateSchema = z.object({
   name: z.string().trim().min(1).max(40).optional(),
   category: menuCategorySchema.optional(),
-  unitPrice: z.number().int().min(0).max(1_000_000).optional(),
+  unitPrice: unitPriceSchema.optional(),
   unit: z.enum(["판", "개"]).optional(),
   vatRate: z.union([z.literal(0), z.literal(0.1)]).optional(),
   available: z.boolean().optional(),
   isSoldOut: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(9999).optional(),
+  imageUrl: menuImageUrlSchema.optional(),
 });
 
 export const partnerCreateSchema = z.object({

@@ -2,6 +2,7 @@ import "server-only";
 import { insertNotification } from "@/lib/db";
 import { publishAdminEvent } from "@/lib/events";
 import { formatDeliveryDate, formatKRW } from "@/lib/format";
+import { sendOrderPush } from "@/lib/push";
 import { deliverWebhook } from "@/lib/webhook";
 import type { NotificationRecord, OrderNotifyEvent, OrderNotifyPayload, OrderRecord } from "@/lib/types";
 
@@ -78,6 +79,7 @@ export async function notifyOrderEvent(event: OrderNotifyEvent, order: OrderReco
     });
     publishAdminEvent(notification);
     void deliverWebhook(payload).catch(() => undefined);
+    void sendOrderPush(event, order).catch(() => undefined);
     return notification;
   } catch {
     return null;

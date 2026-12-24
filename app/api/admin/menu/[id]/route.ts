@@ -1,6 +1,7 @@
 import { updateMenuItem } from "@/lib/db";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
 import { requireAdminSession } from "@/lib/session";
+import { normalizeMenuImageUrl } from "@/lib/menu-images";
 import { firstZodError, menuUpdateSchema } from "@/lib/validations";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -12,7 +13,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
 
   const { id } = await context.params;
-  const item = await updateMenuItem(id, parsed.data);
-  if (!item) return jsonError("메뉴를 찾을 수 없습니다.", 404);
-  return jsonOk({ ok: true, item });
+  try {
+    const imageUrl =
+      parsed.data.imageUrl === undefined ? undefined : normalizeMenuImageUrl(parsed.data.imageUrl);
+    if (imageUrl && !imageUrl.ok) return jsonError(imageUrl.message);
+    const item = await updateMenuItem(id, {
+      ...parsed.data,
+      imageUrl: imageUrl ? imageUrl.value : undefined,
+    });
+    if (!item) return jsonError("메뉴를 찾을 수 없습니다.", 404);
+    return jsonOk({ ok: true, item });
+  } catch (error) {
+    return jsonError(error instanceof Error ? error.message : "메뉴를 저장하지 못했습니다.");
+  }
 }

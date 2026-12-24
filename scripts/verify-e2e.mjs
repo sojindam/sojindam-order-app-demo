@@ -385,7 +385,133 @@ const partnerDeleted = await request(`/api/orders/${confirmedCancel.json.order.i
   method: "DELETE",
   cookie: partnerCookie,
 });
-assert(partnerDeleted.response.ok && partnerDeleted.json.deletedId === confirmedCancel.json.order.id, `partner permanent delete failed: ${partnerDeleted.text}`);
-pass("partner can cancel a confirmed order and permanently delete only the canceled order");
+assert(!partnerDeleted.response.ok, `partner permanent delete should be rejected: ${partnerDeleted.text}`);
+const adminDeletedConfirmed = await request(`/api/admin/orders/${confirmedCancel.json.order.id}`, {
+  method: "DELETE",
+  cookie: adminCookie,
+});
+assert(
+  adminDeletedConfirmed.response.ok && adminDeletedConfirmed.json.deletedId === confirmedCancel.json.order.id,
+  `admin permanent delete after partner cancel failed: ${adminDeletedConfirmed.text}`,
+);
+pass("partner can cancel a confirmed order and only the owner can permanently delete it");
+
+const TINY_JPEG =
+  "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
+const menuAfterSeed = await request("/api/admin/menu", { cookie: adminCookie });
+assert(menuAfterSeed.response.ok, "admin menu fetch failed");
+const ferrero = menuAfterSeed.json.items.find((item) => item.name === "페레로 로쉐");
+const berryTiramisu = menuAfterSeed.json.items.find((item) => item.name === "딸기 티라미수");
+const fondue = menuAfterSeed.json.items.find((item) => item.name === "딸기 퐁듀");
+const nutella = menuAfterSeed.json.items.find((item) => item.name === "딸기 누텔라");
+const ferrero1 = menuAfterSeed.json.items.find((item) => item.name === "페레로 로쉐 1호");
+assert(ferrero?.imageUrl === "/cakes/ferrero-rocher.jpg", `ferrero photo: ${ferrero?.imageUrl}`);
+assert(berryTiramisu?.imageUrl === "/cakes/strawberry-tiramisu.jpg", `tiramisu photo: ${berryTiramisu?.imageUrl}`);
+assert(fondue?.imageUrl === "/cakes/strawberry-fondue.jpg", `fondue photo: ${fondue?.imageUrl}`);
+assert(ferrero1?.imageUrl === "/cakes/ferrero-rocher.jpg", `ferrero 1호 photo: ${ferrero1?.imageUrl}`);
+assert(!nutella?.imageUrl, `nutella should not receive fondue photo: ${nutella?.imageUrl}`);
+pass("default real photos attach only to matching cake names");
+
+const rejectFloat = await request(`/api/admin/menu/${strawberry.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { unitPrice: 63000.5 },
+});
+assert(rejectFloat.response.status === 400, "float price should 400");
+const rejectNegative = await request(`/api/admin/menu/${strawberry.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { unitPrice: -1 },
+});
+assert(rejectNegative.response.status === 400, "negative price should 400");
+const rejectString = await request(`/api/admin/menu/${strawberry.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { unitPrice: "64000" },
+});
+assert(rejectString.response.status === 400, "string price should 400");
+const rejectEmpty = await request(`/api/admin/menu/${strawberry.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { unitPrice: null },
+});
+assert(rejectEmpty.response.status === 400, "empty price should 400");
+pass("price updates reject floats, negatives, strings, and empty values");
+
+const snapshotOrder = await request("/api/orders", {
+  method: "POST",
+  cookie: partnerCookie,
+  body: {
+    deliveryDate: "2099-01-08",
+    items: [{ menuItemId: strawberry.id, quantity: 1 }],
+  },
+});
+assert(snapshotOrder.response.ok, `snapshot order failed: ${snapshotOrder.text}`);
+assert(snapshotOrder.json.order.items[0].unitPrice === 63000, "snapshot order should use original price");
+const originalGrand = snapshotOrder.json.order.grandTotal;
+
+const priced = await request(`/api/admin/menu/${strawberry.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { unitPrice: 64000 },
+});
+assert(priced.response.ok && priced.json.item.unitPrice === 64000, `price update failed: ${priced.text}`);
+const partnerMenuAfterPrice = await request("/api/menu", { cookie: partnerCookie });
+assert(
+  partnerMenuAfterPrice.json.items.find((item) => item.id === strawberry.id)?.unitPrice === 64000,
+  "partner menu should show updated price",
+);
+const historical = await request(`/api/orders/${snapshotOrder.json.order.id}`, { cookie: partnerCookie });
+assert(historical.json.order.items[0].unitPrice === 63000, "placed order must keep original unit price");
+assert(historical.json.order.grandTotal === originalGrand, "placed order must keep original total");
+const newPriceOrder = await request("/api/orders", {
+  method: "POST",
+  cookie: partnerCookie,
+  body: {
+    deliveryDate: "2099-01-09",
+    items: [{ menuItemId: strawberry.id, quantity: 1 }],
+  },
+});
+assert(newPriceOrder.response.ok, `new price order failed: ${newPriceOrder.text}`);
+assert(newPriceOrder.json.order.items[0].unitPrice === 64000, "new orders should use updated price");
+const restoredPrice = await request(`/api/admin/menu/${strawberry.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { unitPrice: 63000 },
+});
+assert(restoredPrice.response.ok && restoredPrice.json.item.unitPrice === 63000, "price restore failed");
+pass("owner price edits persist for new orders and leave historical snapshots unchanged");
+
+const rejectSvg = await request(`/api/admin/menu/${ferrero.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { imageUrl: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==" },
+});
+assert(rejectSvg.response.status === 400, "svg data url should 400");
+const rejectJs = await request(`/api/admin/menu/${ferrero.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { imageUrl: "javascript:alert(1)" },
+});
+assert(rejectJs.response.status === 400, "javascript url should 400");
+const uploaded = await request(`/api/admin/menu/${cookieItem.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { imageUrl: TINY_JPEG },
+});
+assert(uploaded.response.ok && uploaded.json.item.imageUrl === TINY_JPEG, `photo upload failed: ${uploaded.text}`);
+const partnerMenuAfterPhoto = await request("/api/menu", { cookie: partnerCookie });
+assert(
+  partnerMenuAfterPhoto.json.items.find((item) => item.id === cookieItem.id)?.imageUrl === TINY_JPEG,
+  "partner menu should show uploaded photo",
+);
+const removed = await request(`/api/admin/menu/${cookieItem.id}`, {
+  method: "PATCH",
+  cookie: adminCookie,
+  body: { imageUrl: null },
+});
+assert(removed.response.ok && removed.json.item.imageUrl == null, `photo remove failed: ${removed.text}`);
+pass("owner can upload and remove menu photos, and unsafe image URLs are rejected");
 
 console.log(`\n${results.length} checks passed`);
