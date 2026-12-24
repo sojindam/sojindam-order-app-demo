@@ -5,6 +5,20 @@ export const DEFAULT_CAKE_PHOTOS: Record<string, string> = {
   "딸기 티라미수 1호": "/cakes/strawberry-tiramisu.jpg",
   "딸기 퐁듀": "/cakes/strawberry-fondue.jpg",
   "딸기 퐁듀 1호": "/cakes/strawberry-fondue.jpg",
+  "흑임자 인절미": "/cakes/black-sesame-injeolmi.jpg",
+  "흑임자 인절미 1호": "/cakes/black-sesame-injeolmi.jpg",
+  "딸기 누텔라": "/cakes/strawberry-nutella.jpg",
+  "딸기 누텔라 1호": "/cakes/strawberry-nutella.jpg",
+  "당근": "/cakes/carrot.jpg",
+  "당근 1호": "/cakes/carrot.jpg",
+  "얼그레이 치즈": "/cakes/earl-grey-cheese.jpg",
+  "얼그레이 치즈 1호": "/cakes/earl-grey-cheese.jpg",
+  "마틸다": "/cakes/matilda.jpg",
+  "마틸다 1호": "/cakes/matilda.jpg",
+  "레드벨벳": "/cakes/red-velvet.jpg",
+  "레드벨벳 1호": "/cakes/red-velvet.jpg",
+  "레몬 케이크": "/cakes/lemon-cake.jpg",
+  "레몬 케이크 1호": "/cakes/lemon-cake.jpg",
 };
 
 export const MAX_MENU_IMAGE_URL_LENGTH = 400_000;

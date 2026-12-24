@@ -406,11 +406,27 @@ const berryTiramisu = menuAfterSeed.json.items.find((item) => item.name === "딸
 const fondue = menuAfterSeed.json.items.find((item) => item.name === "딸기 퐁듀");
 const nutella = menuAfterSeed.json.items.find((item) => item.name === "딸기 누텔라");
 const ferrero1 = menuAfterSeed.json.items.find((item) => item.name === "페레로 로쉐 1호");
+const nutella1 = menuAfterSeed.json.items.find((item) => item.name === "딸기 누텔라 1호");
+const carrot = menuAfterSeed.json.items.find((item) => item.name === "당근");
+const earlGrey = menuAfterSeed.json.items.find((item) => item.name === "얼그레이 치즈");
+const matilda = menuAfterSeed.json.items.find((item) => item.name === "마틸다");
+const redVelvet = menuAfterSeed.json.items.find((item) => item.name === "레드벨벳");
+const lemon = menuAfterSeed.json.items.find((item) => item.name === "레몬 케이크");
+const blackSesame = menuAfterSeed.json.items.find((item) => item.name === "흑임자 인절미");
+const plainCream = menuAfterSeed.json.items.find((item) => item.name === "딸기 생크림");
 assert(ferrero?.imageUrl === "/cakes/ferrero-rocher.jpg", `ferrero photo: ${ferrero?.imageUrl}`);
 assert(berryTiramisu?.imageUrl === "/cakes/strawberry-tiramisu.jpg", `tiramisu photo: ${berryTiramisu?.imageUrl}`);
 assert(fondue?.imageUrl === "/cakes/strawberry-fondue.jpg", `fondue photo: ${fondue?.imageUrl}`);
 assert(ferrero1?.imageUrl === "/cakes/ferrero-rocher.jpg", `ferrero 1호 photo: ${ferrero1?.imageUrl}`);
-assert(!nutella?.imageUrl, `nutella should not receive fondue photo: ${nutella?.imageUrl}`);
+assert(nutella?.imageUrl === "/cakes/strawberry-nutella.jpg", `nutella photo: ${nutella?.imageUrl}`);
+assert(nutella1?.imageUrl === "/cakes/strawberry-nutella.jpg", `nutella 1호 photo: ${nutella1?.imageUrl}`);
+assert(carrot?.imageUrl === "/cakes/carrot.jpg", `carrot photo: ${carrot?.imageUrl}`);
+assert(earlGrey?.imageUrl === "/cakes/earl-grey-cheese.jpg", `earl grey photo: ${earlGrey?.imageUrl}`);
+assert(matilda?.imageUrl === "/cakes/matilda.jpg", `matilda photo: ${matilda?.imageUrl}`);
+assert(redVelvet?.imageUrl === "/cakes/red-velvet.jpg", `red velvet photo: ${redVelvet?.imageUrl}`);
+assert(lemon?.imageUrl === "/cakes/lemon-cake.jpg", `lemon photo: ${lemon?.imageUrl}`);
+assert(blackSesame?.imageUrl === "/cakes/black-sesame-injeolmi.jpg", `black sesame photo: ${blackSesame?.imageUrl}`);
+assert(!plainCream?.imageUrl, `plain strawberry cream should stay without a default photo: ${plainCream?.imageUrl}`);
 pass("default real photos attach only to matching cake names");
 
 const rejectFloat = await request(`/api/admin/menu/${strawberry.id}`, {
