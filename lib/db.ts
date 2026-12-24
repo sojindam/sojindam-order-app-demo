@@ -467,6 +467,20 @@ async function applyDefaultCakePhotosV3() {
   await setSetting("default_cake_photos_v3", "1");
 }
 
+async function applyDefaultCakePhotosV4() {
+  if (await getSetting("default_cake_photos_v4")) return;
+  const stamp = nowIso();
+  const rows = await query("SELECT id, name, image_url FROM menu_items");
+  for (const row of rows) {
+    const current = row.image_url == null ? "" : String(row.image_url);
+    if (current) continue;
+    const photo = defaultCakePhoto(String(row.name));
+    if (!photo) continue;
+    await execute("UPDATE menu_items SET image_url = ?, updated_at = ? WHERE id = ?", [photo, stamp, String(row.id)]);
+  }
+  await setSetting("default_cake_photos_v4", "1");
+}
+
 async function initializeDatabase() {
   await migrate();
   await seedIfNeeded();
@@ -475,6 +489,7 @@ async function initializeDatabase() {
   await ensureCatalogMenu();
   await applyDefaultCakePhotos();
   await applyDefaultCakePhotosV3();
+  await applyDefaultCakePhotosV4();
   await migrateOrderCutoff();
 }
 
