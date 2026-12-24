@@ -1,3 +1,9 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
 
 function assert(condition, message) {
@@ -89,14 +95,19 @@ const categories = [...new Set(menu.json.items.map((item) => item.category))].so
 assert(JSON.stringify(categories) === JSON.stringify(["1호", "딸기", "일반", "쿠키"].sort()), `unexpected categories: ${categories}`);
 const strawberryCakes = menu.json.items.filter((item) => item.category === "딸기").map((item) => item.name).sort();
 assert(
-  JSON.stringify(strawberryCakes) === JSON.stringify(["딸기 누텔라", "딸기 생크림", "딸기 티라미수", "딸기 퐁듀"].sort()),
+  JSON.stringify(strawberryCakes) === JSON.stringify(["초코생딸기", "딸기 생크림", "딸기 티라미수", "딸기 퐁듀"].sort()),
   `strawberry cakes: ${strawberryCakes}`,
 );
-assert(!menu.json.items.some((item) => item.name === "초코생딸기"), "duplicate 초코생딸기 should be gone");
+assert(menu.json.items.filter((item) => item.name === "초코생딸기").length === 1, "expected exactly one 초코생딸기 row");
+assert(!menu.json.items.some((item) => item.name === "딸기 누텔라"), "legacy 딸기 누텔라 should be renamed");
+assert(menu.json.items.find((item) => item.name === "초코생딸기")?.unitPrice === 63000, "초코생딸기 price");
 assert(menu.json.items.length === 29, `expected 29 menu items, got ${menu.json.items.length}`);
 const oneHo = menu.json.items.filter((item) => item.category === "1호");
 assert(oneHo.length === 14, `expected 14 1호 cakes, got ${oneHo.length}`);
 assert(oneHo.find((item) => item.name === "딸기 생크림 1호")?.unitPrice === 32000, "strawberry 1호 price");
+assert(oneHo.find((item) => item.name === "초코생딸기 1호")?.unitPrice === 32000, "초코생딸기 1호 price");
+assert(oneHo.filter((item) => item.name === "초코생딸기 1호").length === 1, "expected exactly one 초코생딸기 1호 row");
+assert(!oneHo.some((item) => item.name === "딸기 누텔라 1호"), "legacy 딸기 누텔라 1호 should be renamed");
 assert(oneHo.find((item) => item.name === "돼지바 1호")?.unitPrice === 26000, "pig bar 1호 price");
 assert(oneHo.find((item) => item.name === "레드벨벳 1호")?.unitPrice === 24000, "red velvet 1호 price");
 pass("seeded menu prices, cookie VAT rule, simplified categories, and full 1호 lineup");
@@ -404,9 +415,9 @@ assert(menuAfterSeed.response.ok, "admin menu fetch failed");
 const ferrero = menuAfterSeed.json.items.find((item) => item.name === "페레로 로쉐");
 const berryTiramisu = menuAfterSeed.json.items.find((item) => item.name === "딸기 티라미수");
 const fondue = menuAfterSeed.json.items.find((item) => item.name === "딸기 퐁듀");
-const nutella = menuAfterSeed.json.items.find((item) => item.name === "딸기 누텔라");
+const choco = menuAfterSeed.json.items.find((item) => item.name === "초코생딸기");
 const ferrero1 = menuAfterSeed.json.items.find((item) => item.name === "페레로 로쉐 1호");
-const nutella1 = menuAfterSeed.json.items.find((item) => item.name === "딸기 누텔라 1호");
+const choco1 = menuAfterSeed.json.items.find((item) => item.name === "초코생딸기 1호");
 const carrot = menuAfterSeed.json.items.find((item) => item.name === "당근");
 const earlGrey = menuAfterSeed.json.items.find((item) => item.name === "얼그레이 치즈");
 const matilda = menuAfterSeed.json.items.find((item) => item.name === "마틸다");
@@ -418,8 +429,11 @@ assert(ferrero?.imageUrl === "/cakes/ferrero-rocher.jpg", `ferrero photo: ${ferr
 assert(berryTiramisu?.imageUrl === "/cakes/strawberry-tiramisu.jpg", `tiramisu photo: ${berryTiramisu?.imageUrl}`);
 assert(fondue?.imageUrl === "/cakes/strawberry-fondue.jpg", `fondue photo: ${fondue?.imageUrl}`);
 assert(ferrero1?.imageUrl === "/cakes/ferrero-rocher.jpg", `ferrero 1호 photo: ${ferrero1?.imageUrl}`);
-assert(nutella?.imageUrl === "/cakes/strawberry-nutella.jpg", `nutella photo: ${nutella?.imageUrl}`);
-assert(nutella1?.imageUrl === "/cakes/strawberry-nutella.jpg", `nutella 1호 photo: ${nutella1?.imageUrl}`);
+assert(choco?.imageUrl === "/cakes/strawberry-nutella.jpg", `초코생딸기 photo: ${choco?.imageUrl}`);
+assert(choco1?.imageUrl === "/cakes/strawberry-nutella.jpg", `초코생딸기 1호 photo: ${choco1?.imageUrl}`);
+assert(menuAfterSeed.json.items.filter((item) => item.name === "초코생딸기").length === 1, "admin menu should have one 초코생딸기");
+assert(menuAfterSeed.json.items.filter((item) => item.name === "초코생딸기 1호").length === 1, "admin menu should have one 초코생딸기 1호");
+assert(!menuAfterSeed.json.items.some((item) => item.name === "딸기 누텔라" || item.name === "딸기 누텔라 1호"), "admin menu should not keep 딸기 누텔라 names");
 assert(carrot?.imageUrl === "/cakes/carrot.jpg", `carrot photo: ${carrot?.imageUrl}`);
 assert(earlGrey?.imageUrl === "/cakes/earl-grey-cheese.jpg", `earl grey photo: ${earlGrey?.imageUrl}`);
 assert(matilda?.imageUrl === "/cakes/matilda.jpg", `matilda photo: ${matilda?.imageUrl}`);
@@ -529,5 +543,279 @@ const removed = await request(`/api/admin/menu/${cookieItem.id}`, {
 });
 assert(removed.response.ok && removed.json.item.imageUrl == null, `photo remove failed: ${removed.text}`);
 pass("owner can upload and remove menu photos, and unsafe image URLs are rejected");
+
+const MENU_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS menu_items (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    unit_price INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    vat_rate DOUBLE PRECISION NOT NULL,
+    available INTEGER NOT NULL DEFAULT 1,
+    sold_out INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL,
+    image_url TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS partners (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code TEXT,
+    code_salt TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL,
+    delivery_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    cake_pans INTEGER NOT NULL,
+    cookie_count INTEGER NOT NULL,
+    supply_amount INTEGER NOT NULL,
+    vat_amount INTEGER NOT NULL,
+    grand_total INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS order_items (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    menu_item_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    unit_price INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    vat_rate DOUBLE PRECISION NOT NULL,
+    quantity INTEGER NOT NULL,
+    supply_amount INTEGER NOT NULL,
+    vat_amount INTEGER NOT NULL,
+    line_total INTEGER NOT NULL
+  );
+`;
+
+function insertLegacyMenuItem(db, item) {
+  db.prepare(
+    `INSERT INTO menu_items
+      (id, name, category, unit_price, unit, vat_rate, available, sold_out, sort_order, image_url, created_at, updated_at)
+     VALUES (?, ?, ?, ?, '판', 0.1, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    item.id,
+    item.name,
+    item.category,
+    item.unitPrice,
+    item.available,
+    item.soldOut ?? 0,
+    item.sortOrder,
+    item.imageUrl ?? null,
+    item.stamp,
+    item.stamp,
+  );
+}
+
+function writeLegacyRenameDb(dbPath, scenario) {
+  const db = new DatabaseSync(dbPath);
+  db.exec(MENU_SCHEMA);
+  const stamp = "2026-01-01T00:00:00.000Z";
+  db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("default_cake_photos_v2", "1");
+  if (scenario === "single") {
+    insertLegacyMenuItem(db, {
+      id: "legacy-nutella",
+      name: "딸기 누텔라",
+      category: "딸기",
+      unitPrice: 63000,
+      available: 1,
+      soldOut: 0,
+      sortOrder: 4,
+      imageUrl: "/cakes/strawberry-nutella.jpg",
+      stamp,
+    });
+    insertLegacyMenuItem(db, {
+      id: "legacy-nutella-1",
+      name: "딸기 누텔라 1호",
+      category: "1호",
+      unitPrice: 32000,
+      available: 1,
+      soldOut: 1,
+      sortOrder: 18,
+      imageUrl: "/cakes/strawberry-nutella.jpg",
+      stamp,
+    });
+  } else {
+    insertLegacyMenuItem(db, {
+      id: "legacy-choco",
+      name: "초코생딸기",
+      category: "딸기",
+      unitPrice: 61000,
+      available: 0,
+      soldOut: 0,
+      sortOrder: 99,
+      imageUrl: null,
+      stamp,
+    });
+    insertLegacyMenuItem(db, {
+      id: "legacy-nutella",
+      name: "딸기 누텔라",
+      category: "딸기",
+      unitPrice: 63000,
+      available: 1,
+      soldOut: 1,
+      sortOrder: 4,
+      imageUrl: "/cakes/strawberry-nutella.jpg",
+      stamp,
+    });
+    insertLegacyMenuItem(db, {
+      id: "legacy-choco-1",
+      name: "초코생딸기 1호",
+      category: "1호",
+      unitPrice: 30000,
+      available: 0,
+      soldOut: 0,
+      sortOrder: 98,
+      imageUrl: "",
+      stamp,
+    });
+    insertLegacyMenuItem(db, {
+      id: "legacy-nutella-1",
+      name: "딸기 누텔라 1호",
+      category: "1호",
+      unitPrice: 32000,
+      available: 1,
+      soldOut: 0,
+      sortOrder: 18,
+      imageUrl: "/cakes/strawberry-nutella.jpg",
+      stamp,
+    });
+  }
+  db.close();
+}
+
+async function waitForHealth(base, timeoutMs = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const response = await fetch(`${base}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // server is still starting
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`server at ${base} did not become healthy`);
+}
+
+async function withMigratedServer(scenario, port, run) {
+  const dir = mkdtempSync(path.join(tmpdir(), `sojindam-rename-${scenario}-`));
+  const dbPath = path.join(dir, "legacy.sqlite");
+  writeLegacyRenameDb(dbPath, scenario);
+  const child = spawn(
+    process.execPath,
+    [path.join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(port)],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        DATABASE_URL: "",
+        SOJINDAM_DB_PATH: dbPath,
+        SOJINDAM_INSECURE_COOKIES: "1",
+        PORT: String(port),
+        NODE_ENV: "production",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  const base = `http://127.0.0.1:${port}`;
+  let started = false;
+  try {
+    const exited = new Promise((_, reject) => {
+      child.on("exit", (code) => {
+        if (!started) reject(new Error(`migration server exited ${code}: ${output}`));
+      });
+    });
+    await Promise.race([waitForHealth(base), exited]);
+    started = true;
+    await run(base);
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        resolve();
+      }, 3000);
+      child.on("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function readAdminMenu(base) {
+  const login = await fetch(`${base}/api/auth/admin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base },
+    body: JSON.stringify({ pin: "0000" }),
+  });
+  const cookie = (login.headers.getSetCookie?.() ?? []).map((item) => item.split(";")[0]).join("; ");
+  assert(login.ok, `migration admin login failed: ${await login.text()}`);
+  const menuResponse = await fetch(`${base}/api/admin/menu`, {
+    headers: { Cookie: cookie, Origin: base },
+  });
+  const json = await menuResponse.json();
+  assert(menuResponse.ok, `migration admin menu failed: ${JSON.stringify(json)}`);
+  return json.items;
+}
+
+function assertRenamedCatalog(items, label) {
+  const chocoRows = items.filter((item) => item.name === "초코생딸기");
+  const choco1Rows = items.filter((item) => item.name === "초코생딸기 1호");
+  assert(chocoRows.length === 1, `${label}: expected one 초코생딸기, got ${chocoRows.length}`);
+  assert(choco1Rows.length === 1, `${label}: expected one 초코생딸기 1호, got ${choco1Rows.length}`);
+  assert(!items.some((item) => item.name === "딸기 누텔라" || item.name === "딸기 누텔라 1호"), `${label}: legacy 누텔라 names remain`);
+  assert(chocoRows[0].available === true, `${label}: 초코생딸기 should be active`);
+  assert(choco1Rows[0].available === true, `${label}: 초코생딸기 1호 should be active`);
+  assert(chocoRows[0].imageUrl === "/cakes/strawberry-nutella.jpg", `${label}: 초코생딸기 photo ${chocoRows[0].imageUrl}`);
+  assert(choco1Rows[0].imageUrl === "/cakes/strawberry-nutella.jpg", `${label}: 초코생딸기 1호 photo ${choco1Rows[0].imageUrl}`);
+  assert(chocoRows[0].unitPrice === 63000, `${label}: 초코생딸기 price ${chocoRows[0].unitPrice}`);
+  assert(choco1Rows[0].unitPrice === 32000, `${label}: 초코생딸기 1호 price ${choco1Rows[0].unitPrice}`);
+}
+
+await withMigratedServer("single", 34567, async (base) => {
+  const items = await readAdminMenu(base);
+  assertRenamedCatalog(items, "single rename");
+  const choco = items.find((item) => item.name === "초코생딸기");
+  const choco1 = items.find((item) => item.name === "초코생딸기 1호");
+  assert(choco.id === "legacy-nutella", `single rename should keep original id, got ${choco.id}`);
+  assert(choco1.id === "legacy-nutella-1", `single 1호 rename should keep original id, got ${choco1.id}`);
+  assert(choco1.isSoldOut === true, "single rename should preserve sold-out flag");
+});
+pass("single 딸기 누텔라 rows rename to 초코생딸기 and keep the real photo");
+
+await withMigratedServer("dual", 34568, async (base) => {
+  const items = await readAdminMenu(base);
+  assertRenamedCatalog(items, "dual coalesce");
+  const choco = items.find((item) => item.name === "초코생딸기");
+  const choco1 = items.find((item) => item.name === "초코생딸기 1호");
+  assert(choco.isSoldOut === true, "dual coalesce should copy sold-out from 딸기 누텔라");
+  assert(choco1.isSoldOut === false, "dual 1호 coalesce should copy sold-out from 딸기 누텔라 1호");
+});
+pass("legacy available=0 초코생딸기 rows coalesce with 딸기 누텔라 and keep the real photo");
 
 console.log(`\n${results.length} checks passed`);
