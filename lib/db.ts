@@ -231,18 +231,94 @@ async function migrateMenuCategories() {
   }
 }
 
-async function dedupeStrawberryNutella() {
-  const nutella = await queryOne("SELECT id FROM menu_items WHERE name = ?", ["딸기 누텔라"]);
-  const choco = await queryOne("SELECT id FROM menu_items WHERE name = ?", ["초코생딸기"]);
-  if (!nutella || !choco) return;
-  const referenced = await queryOne("SELECT 1 AS found FROM order_items WHERE menu_item_id = ? LIMIT 1", [
-    String(choco.id),
-  ]);
-  if (referenced) {
-    await execute("UPDATE menu_items SET available = 0, updated_at = ? WHERE id = ?", [nowIso(), String(choco.id)]);
+const NUTELLA_TO_CHOCO_RENAMES: Array<[string, string]> = [
+  ["딸기 누텔라", "초코생딸기"],
+  ["딸기 누텔라 1호", "초코생딸기 1호"],
+];
+
+function blankImageUrl(value: unknown) {
+  return value == null || String(value) === "";
+}
+
+async function menuItemReferenced(id: string) {
+  return Boolean(await queryOne("SELECT 1 AS found FROM order_items WHERE menu_item_id = ? LIMIT 1", [id]));
+}
+
+async function fillDefaultCakePhoto(id: string, name: string, currentImage: unknown, stamp: string) {
+  if (!blankImageUrl(currentImage)) return;
+  const photo = defaultCakePhoto(name);
+  if (!photo) return;
+  await execute("UPDATE menu_items SET image_url = ?, updated_at = ? WHERE id = ?", [photo, stamp, id]);
+}
+
+async function renameNutellaRow(fromName: string, toName: string, stamp: string) {
+  const from = await queryOne("SELECT * FROM menu_items WHERE name = ? ORDER BY available DESC, sort_order", [fromName]);
+  const to = await queryOne("SELECT * FROM menu_items WHERE name = ? ORDER BY available DESC, sort_order", [toName]);
+
+  if (from && to) {
+    const fromImage = blankImageUrl(from.image_url) ? null : String(from.image_url);
+    const toImage = blankImageUrl(to.image_url) ? null : String(to.image_url);
+    const nextImage = toImage ?? fromImage ?? defaultCakePhoto(toName);
+    const toReferenced = await menuItemReferenced(String(to.id));
+
+    if (!toReferenced) {
+      await execute("DELETE FROM menu_items WHERE id = ?", [String(to.id)]);
+      await execute(
+        `UPDATE menu_items
+         SET name = ?, available = 1, image_url = ?, unit_price = ?, sold_out = ?, sort_order = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          toName,
+          fromImage ?? nextImage,
+          Number(from.unit_price),
+          Number(from.sold_out ?? 0),
+          Number(from.sort_order),
+          stamp,
+          String(from.id),
+        ],
+      );
+      return;
+    }
+
+    await execute(
+      `UPDATE menu_items
+       SET available = 1, image_url = ?, unit_price = ?, sold_out = ?, sort_order = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        nextImage,
+        Number(from.unit_price),
+        Number(from.sold_out ?? 0),
+        Number(from.sort_order),
+        stamp,
+        String(to.id),
+      ],
+    );
+    if (await menuItemReferenced(String(from.id))) {
+      await execute("UPDATE menu_items SET available = 0, updated_at = ? WHERE id = ?", [stamp, String(from.id)]);
+      return;
+    }
+    await execute("DELETE FROM menu_items WHERE id = ?", [String(from.id)]);
     return;
   }
-  await execute("DELETE FROM menu_items WHERE id = ?", [String(choco.id)]);
+
+  if (from) {
+    await execute("UPDATE menu_items SET name = ?, updated_at = ? WHERE id = ?", [toName, stamp, String(from.id)]);
+    await fillDefaultCakePhoto(String(from.id), toName, from.image_url, stamp);
+    return;
+  }
+
+  if (to) {
+    await fillDefaultCakePhoto(String(to.id), toName, to.image_url, stamp);
+  }
+}
+
+async function renameStrawberryNutellaToChoco() {
+  if (await getSetting("rename_nutella_to_choco_v1")) return;
+  const stamp = nowIso();
+  for (const [fromName, toName] of NUTELLA_TO_CHOCO_RENAMES) {
+    await renameNutellaRow(fromName, toName, stamp);
+  }
+  await setSetting("rename_nutella_to_choco_v1", "1");
 }
 
 async function ensureCatalogMenu() {
@@ -381,7 +457,7 @@ async function initializeDatabase() {
   await migrate();
   await seedIfNeeded();
   await migrateMenuCategories();
-  await dedupeStrawberryNutella();
+  await renameStrawberryNutellaToChoco();
   await ensureCatalogMenu();
   await applyDefaultCakePhotos();
   await migrateOrderCutoff();
