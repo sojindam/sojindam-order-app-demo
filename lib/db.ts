@@ -16,6 +16,7 @@ import {
 } from "@/lib/sql";
 import type {
   DailySummary,
+  DepositSettings,
   MenuItem,
   MenuUnit,
   MonthlySettlement,
@@ -35,6 +36,15 @@ import type {
   WebhookDeliveryLog,
 } from "@/lib/types";
 import { sortOrderItems } from "@/lib/format";
+import {
+  CONFIRMED_LEDGER_STATUSES,
+  OPEN_ORDER_STATUSES,
+  PARTNER_CANCELABLE_STATUSES,
+  STATUS_AWAITING_DEPOSIT,
+  STATUS_CANCELED,
+  STATUS_CONFIRMED,
+  isConfirmedLedgerStatus,
+} from "@/lib/deposit";
 
 function nowIso() {
   return new Date().toISOString();
@@ -111,6 +121,9 @@ async function migrate() {
       supply_amount INTEGER NOT NULL,
       vat_amount INTEGER NOT NULL,
       grand_total INTEGER NOT NULL,
+      deposit_reported_at TEXT,
+      deposit_depositor_name TEXT,
+      deposit_confirmed_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -208,9 +221,22 @@ async function migrate() {
     if (!menuColumnsAfterSoldOut.some((column) => column.name === "image_url")) {
       await exec("ALTER TABLE menu_items ADD COLUMN image_url TEXT");
     }
+    const orderColumns = await query("PRAGMA table_info(orders)");
+    if (!orderColumns.some((column) => column.name === "deposit_reported_at")) {
+      await exec("ALTER TABLE orders ADD COLUMN deposit_reported_at TEXT");
+    }
+    if (!orderColumns.some((column) => column.name === "deposit_depositor_name")) {
+      await exec("ALTER TABLE orders ADD COLUMN deposit_depositor_name TEXT");
+    }
+    if (!orderColumns.some((column) => column.name === "deposit_confirmed_at")) {
+      await exec("ALTER TABLE orders ADD COLUMN deposit_confirmed_at TEXT");
+    }
   } else {
     await exec("ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS sold_out INTEGER NOT NULL DEFAULT 0");
     await exec("ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT");
+    await exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS deposit_reported_at TEXT");
+    await exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS deposit_depositor_name TEXT");
+    await exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS deposit_confirmed_at TEXT");
   }
 }
 
@@ -377,6 +403,21 @@ async function migrateOrderCutoff() {
   }
 }
 
+const DEPOSIT_SETTING_KEYS = [
+  "deposit_bank_name",
+  "deposit_account_number",
+  "deposit_account_holder",
+  "deposit_guide_note",
+] as const;
+
+async function ensureDepositSettings() {
+  for (const key of DEPOSIT_SETTING_KEYS) {
+    if ((await getSetting(key)) === null) {
+      await setSetting(key, "");
+    }
+  }
+}
+
 async function seedIfNeeded() {
   if (!(await getSetting("session_secret"))) {
     await setSetting("session_secret", randomSecret());
@@ -491,6 +532,7 @@ async function initializeDatabase() {
   await applyDefaultCakePhotosV3();
   await applyDefaultCakePhotosV4();
   await migrateOrderCutoff();
+  await ensureDepositSettings();
 }
 
 setSqlInitializer(initializeDatabase);
@@ -851,6 +893,11 @@ async function asOrder(row: SqlRow): Promise<OrderRecord> {
     grandTotal: Number(row.grand_total),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    depositReportedAt: row.deposit_reported_at == null || row.deposit_reported_at === "" ? null : String(row.deposit_reported_at),
+    depositDepositorName:
+      row.deposit_depositor_name == null || row.deposit_depositor_name === "" ? null : String(row.deposit_depositor_name),
+    depositConfirmedAt:
+      row.deposit_confirmed_at == null || row.deposit_confirmed_at === "" ? null : String(row.deposit_confirmed_at),
     items: await loadOrderItems(String(row.id)),
   };
 }
@@ -877,11 +924,12 @@ export async function listPartnerOrders(partnerId: string): Promise<OrderRecord[
 
 export async function findOpenOrder(partnerId: string, deliveryDate: string): Promise<OrderRecord | null> {
   await ensureDb();
+  const placeholders = OPEN_ORDER_STATUSES.map(() => "?").join(", ");
   const row = await queryOne(
     `${ORDER_SELECT}
-     WHERE orders.partner_id = ? AND orders.delivery_date = ? AND orders.status = '접수됨'
+     WHERE orders.partner_id = ? AND orders.delivery_date = ? AND orders.status IN (${placeholders})
      ORDER BY orders.created_at DESC LIMIT 1`,
-    [partnerId, deliveryDate],
+    [partnerId, deliveryDate, ...OPEN_ORDER_STATUSES],
   );
   return row ? asOrder(row) : null;
 }
@@ -896,6 +944,7 @@ export async function insertOrder(input: {
   vatAmount: number;
   grandTotal: number;
   items: OrderLine[];
+  depositDepositorName?: string | null;
 }): Promise<OrderRecord> {
   await ensureDb();
   const id = randomId();
@@ -903,18 +952,20 @@ export async function insertOrder(input: {
   await withTransaction(async (tx) => {
     await tx.query(
       `INSERT INTO orders
-        (id, partner_id, delivery_date, status, note, cake_pans, cookie_count, supply_amount, vat_amount, grand_total, created_at, updated_at)
-       VALUES (?, ?, ?, '접수됨', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, partner_id, delivery_date, status, note, cake_pans, cookie_count, supply_amount, vat_amount, grand_total, deposit_depositor_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.partnerId,
         input.deliveryDate,
+        STATUS_AWAITING_DEPOSIT,
         input.note,
         input.cakePans,
         input.cookieCount,
         input.supplyAmount,
         input.vatAmount,
         input.grandTotal,
+        input.depositDepositorName ?? null,
         stamp,
         stamp,
       ],
@@ -955,6 +1006,7 @@ export async function replaceOrder(
     vatAmount: number;
     grandTotal: number;
     items: OrderLine[];
+    depositDepositorName?: string | null;
   },
 ): Promise<OrderRecord> {
   await ensureDb();
@@ -962,7 +1014,10 @@ export async function replaceOrder(
   await withTransaction(async (tx) => {
     await tx.query(
       `UPDATE orders
-       SET delivery_date = ?, note = ?, cake_pans = ?, cookie_count = ?, supply_amount = ?, vat_amount = ?, grand_total = ?, updated_at = ?
+       SET delivery_date = ?, note = ?, cake_pans = ?, cookie_count = ?, supply_amount = ?, vat_amount = ?, grand_total = ?,
+           deposit_depositor_name = COALESCE(?, deposit_depositor_name),
+           deposit_reported_at = CASE WHEN status = ? THEN NULL ELSE deposit_reported_at END,
+           updated_at = ?
        WHERE id = ?`,
       [
         input.deliveryDate,
@@ -972,6 +1027,8 @@ export async function replaceOrder(
         input.supplyAmount,
         input.vatAmount,
         input.grandTotal,
+        input.depositDepositorName ?? null,
+        STATUS_AWAITING_DEPOSIT,
         stamp,
         orderId,
       ],
@@ -1030,11 +1087,101 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus): P
   return getOrder(orderId);
 }
 
+export async function cancelPartnerOrder(
+  orderId: string,
+  partnerId: string,
+): Promise<{ ok: true; order: OrderRecord } | { ok: false; reason: "missing" | "conflict" }> {
+  await ensureDb();
+  const placeholders = PARTNER_CANCELABLE_STATUSES.map(() => "?").join(", ");
+  const rows = await query(
+    `UPDATE orders
+     SET status = ?, updated_at = ?
+     WHERE id = ? AND partner_id = ? AND status IN (${placeholders})
+     RETURNING id`,
+    [STATUS_CANCELED, nowIso(), orderId, partnerId, ...PARTNER_CANCELABLE_STATUSES],
+  );
+  if (rows.length === 0) {
+    const current = await getOrder(orderId);
+    if (!current || current.partnerId !== partnerId) return { ok: false, reason: "missing" };
+    return { ok: false, reason: "conflict" };
+  }
+  return { ok: true, order: (await getOrder(orderId))! };
+}
+
+export async function reportOrderDeposit(input: {
+  orderId: string;
+  partnerId: string;
+  depositorName?: string;
+}): Promise<
+  | { ok: true; order: OrderRecord; alreadyReported: boolean }
+  | { ok: false; reason: "missing" | "conflict" }
+> {
+  await ensureDb();
+  const current = await getOrder(input.orderId);
+  if (!current || current.partnerId !== input.partnerId) return { ok: false, reason: "missing" };
+  if (current.status !== STATUS_AWAITING_DEPOSIT) return { ok: false, reason: "conflict" };
+
+  const stamp = nowIso();
+  const alreadyReported = Boolean(current.depositReportedAt);
+  const nextName = input.depositorName ?? current.depositDepositorName;
+  const rows = await query(
+    `UPDATE orders
+     SET deposit_reported_at = COALESCE(deposit_reported_at, ?),
+         deposit_depositor_name = ?,
+         updated_at = ?
+     WHERE id = ? AND partner_id = ? AND status = ?
+     RETURNING id`,
+    [stamp, nextName, stamp, input.orderId, input.partnerId, STATUS_AWAITING_DEPOSIT],
+  );
+  if (rows.length === 0) return { ok: false, reason: "conflict" };
+  return { ok: true, order: (await getOrder(input.orderId))!, alreadyReported };
+}
+
+export async function confirmOrderDeposit(
+  orderId: string,
+): Promise<{ ok: true; order: OrderRecord } | { ok: false; reason: "missing" | "conflict" }> {
+  await ensureDb();
+  const stamp = nowIso();
+  const rows = await query(
+    `UPDATE orders
+     SET status = ?, deposit_confirmed_at = ?, updated_at = ?
+     WHERE id = ? AND status = ?
+     RETURNING id`,
+    [STATUS_CONFIRMED, stamp, stamp, orderId, STATUS_AWAITING_DEPOSIT],
+  );
+  if (rows.length === 0) {
+    const current = await getOrder(orderId);
+    if (!current) return { ok: false, reason: "missing" };
+    return { ok: false, reason: "conflict" };
+  }
+  return { ok: true, order: (await getOrder(orderId))! };
+}
+
+export async function getDepositSettings(): Promise<DepositSettings> {
+  await ensureDb();
+  await ensureDepositSettings();
+  return {
+    bankName: (await getSetting("deposit_bank_name")) ?? "",
+    accountNumber: (await getSetting("deposit_account_number")) ?? "",
+    accountHolder: (await getSetting("deposit_account_holder")) ?? "",
+    guideNote: (await getSetting("deposit_guide_note")) ?? "",
+  };
+}
+
+export async function saveDepositSettings(input: DepositSettings): Promise<DepositSettings> {
+  await ensureDb();
+  await setSetting("deposit_bank_name", input.bankName);
+  await setSetting("deposit_account_number", input.accountNumber);
+  await setSetting("deposit_account_holder", input.accountHolder);
+  await setSetting("deposit_guide_note", input.guideNote);
+  return getDepositSettings();
+}
+
 export async function getDailySummary(date: string): Promise<DailySummary> {
   await ensureDb();
   const rows = await query(`${ORDER_SELECT} WHERE orders.delivery_date = ? ORDER BY partners.name, orders.created_at`, [date]);
   const orders = await Promise.all(rows.map(asOrder));
-  const active = orders.filter((order) => order.status !== "취소");
+  const active = orders.filter((order) => isConfirmedLedgerStatus(order.status));
   const productionMap = new Map<string, ProductionRow>();
   for (const order of active) {
     for (const item of order.items) {
@@ -1079,10 +1226,10 @@ export async function getMonthlySettlement(month: string): Promise<MonthlySettle
        COALESCE(SUM(orders.grand_total), 0) AS grand_total
      FROM orders
      JOIN partners ON partners.id = orders.partner_id
-     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
+     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status IN (?, ?, ?)
      GROUP BY partners.id, partners.name
      ORDER BY LOWER(partners.name)`,
-    [start, end],
+    [start, end, ...CONFIRMED_LEDGER_STATUSES],
   );
 
   const itemRows = await query(
@@ -1096,9 +1243,9 @@ export async function getMonthlySettlement(month: string): Promise<MonthlySettle
        SUM(order_items.line_total) AS line_total
      FROM order_items
      JOIN orders ON orders.id = order_items.order_id
-     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
+     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status IN (?, ?, ?)
      GROUP BY orders.partner_id, order_items.menu_item_id, order_items.name, order_items.category, order_items.unit`,
-    [start, end],
+    [start, end, ...CONFIRMED_LEDGER_STATUSES],
   );
 
   const itemsByPartner = new Map<string, SettlementItemRow[]>();
@@ -1170,9 +1317,9 @@ export async function listSettlementDetails(month: string) {
      FROM order_items
      JOIN orders ON orders.id = order_items.order_id
      JOIN partners ON partners.id = orders.partner_id
-     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status != '취소'
+     WHERE orders.delivery_date >= ? AND orders.delivery_date <= ? AND orders.status IN (?, ?, ?)
      ORDER BY orders.delivery_date, partners.name, order_items.name`,
-    [start, end],
+    [start, end, ...CONFIRMED_LEDGER_STATUSES],
   );
 }
 

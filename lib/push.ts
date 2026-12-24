@@ -103,7 +103,7 @@ function eventEnabled(
   settings: Awaited<ReturnType<typeof getNotificationSettings>>,
 ) {
   if (event === "order_created") return settings.onCreated;
-  if (event === "order_updated") return settings.onUpdated;
+  if (event === "order_updated" || event === "deposit_reported") return settings.onUpdated;
   return settings.onCanceled;
 }
 
@@ -119,6 +119,7 @@ export async function sendOrderPush(event: OrderNotifyEvent, order: OrderRecord)
       partnerName: order.partnerName,
       deliveryDate: order.deliveryDate,
       items: order.items.map((item) => ({ name: item.name, quantity: item.quantity, unit: item.unit })),
+      grandTotal: order.grandTotal,
     }),
   );
 }

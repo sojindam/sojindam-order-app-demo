@@ -71,6 +71,20 @@ export function currentMonthSeoul(): string {
   return seoulNowParts().date.slice(0, 7);
 }
 
+export function formatKstDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+}
+
 export const DEFAULT_ORDER_CUTOFF = "15:00";
 
 export function parseCutoffHour(cutoff = DEFAULT_ORDER_CUTOFF): number {

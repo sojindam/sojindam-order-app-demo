@@ -10,6 +10,7 @@ const EVENT_LABEL: Record<OrderNotifyEvent, string> = {
   order_created: "새 발주 접수",
   order_updated: "발주 수정",
   order_canceled: "발주 취소",
+  deposit_reported: "입금 확인 요청",
 };
 
 export function buildOrderNotifyPayload(
@@ -31,17 +32,20 @@ export function buildOrderNotifyPayload(
 ): OrderNotifyPayload {
   const itemSummary = order.items.map((item) => `${item.name} ${item.quantity}${item.unit}`).join(", ");
   const label = event === "test" ? "테스트 알림" : EVENT_LABEL[event];
-  const text = [
-    `[소진담 서산점] ${label}`,
-    `거래처: ${order.partnerName}`,
-    `납품일: ${formatDeliveryDate(order.deliveryDate)}`,
-    itemSummary || "품목 없음",
-    `케이크 ${order.cakePans}판 · 쿠키 ${order.cookieCount}개`,
-    `합계 ${formatKRW(order.grandTotal)}`,
-    order.note ? `요청사항: ${order.note}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const text =
+    event === "deposit_reported"
+      ? `[입금 확인 요청] ${order.partnerName} · ${formatKRW(order.grandTotal)}`
+      : [
+          `[소진담 서산점] ${label}`,
+          `거래처: ${order.partnerName}`,
+          `납품일: ${formatDeliveryDate(order.deliveryDate)}`,
+          itemSummary || "품목 없음",
+          `케이크 ${order.cakePans}판 · 쿠키 ${order.cookieCount}개`,
+          `합계 ${formatKRW(order.grandTotal)}`,
+          order.note ? `요청사항: ${order.note}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
 
   return {
     event,

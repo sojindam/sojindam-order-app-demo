@@ -26,14 +26,37 @@ export const orderItemSchema = z.object({
   quantity: z.number().int().min(0).max(200),
 });
 
+export const depositorNameSchema = z
+  .string()
+  .trim()
+  .max(40, "입금자명은 40자까지 입력할 수 있습니다.")
+  .optional()
+  .transform((value) => (value ? value : undefined));
+
 export const orderWriteSchema = z.object({
   deliveryDate: isoDateSchema,
   note: z.string().max(200).optional().default(""),
   items: z.array(orderItemSchema).min(1),
+  depositorName: depositorNameSchema,
+});
+
+export const depositReportSchema = z.object({
+  depositorName: depositorNameSchema,
+});
+
+export const depositSettingsSchema = z.object({
+  bankName: z.string().trim().max(40, "은행명은 40자까지 입력할 수 있습니다."),
+  accountNumber: z
+    .string()
+    .trim()
+    .max(40, "계좌번호는 40자까지 입력할 수 있습니다.")
+    .regex(/^[0-9-\s]*$/, "계좌번호는 숫자와 하이픈만 입력할 수 있습니다."),
+  accountHolder: z.string().trim().max(40, "예금주는 40자까지 입력할 수 있습니다."),
+  guideNote: z.string().trim().max(200, "추가 안내는 200자까지 입력할 수 있습니다."),
 });
 
 export const orderStatusSchema = z.object({
-  status: z.enum(["접수됨", "확인완료", "납품완료", "취소"]),
+  status: z.enum(["입금 대기", "접수됨", "확인완료", "납품완료", "취소"]),
 });
 
 const unitPriceSchema = z
