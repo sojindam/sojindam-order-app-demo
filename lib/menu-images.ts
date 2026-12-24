@@ -19,6 +19,12 @@ export const DEFAULT_CAKE_PHOTOS: Record<string, string> = {
   "레드벨벳 1호": "/cakes/red-velvet.jpg",
   "레몬 케이크": "/cakes/lemon-cake.jpg",
   "레몬 케이크 1호": "/cakes/lemon-cake.jpg",
+  "티라미수": "/cakes/tiramisu.jpg",
+  "티라미수 1호": "/cakes/tiramisu.jpg",
+  "딸기 생크림": "/cakes/strawberry-cream.jpg",
+  "딸기 생크림 1호": "/cakes/strawberry-cream.jpg",
+  "생크림": "/cakes/fresh-cream.jpg",
+  "생크림 1호": "/cakes/fresh-cream.jpg",
 };
 
 export const MAX_MENU_IMAGE_URL_LENGTH = 400_000;
