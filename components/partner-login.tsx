@@ -25,11 +25,6 @@ const USAGE_STEPS = [
   },
 ];
 
-const SIGNATURE_CAKES = [
-  { src: "/cakes/strawberry-nutella.jpg", alt: "초코생딸기" },
-  { src: "/cakes/strawberry-fondue.jpg", alt: "딸기 퐁듀" },
-] as const;
-
 export function PartnerLogin() {
   const router = useRouter();
   const [partners, setPartners] = useState<PublicPartner[]>([]);
@@ -193,29 +188,9 @@ export function PartnerLogin() {
           </p>
         </section>
 
-        <div className="mt-4 flex items-center gap-3 rounded-[18px] border border-[var(--color-line)] bg-white px-3.5 py-3">
-          <div className="flex shrink-0 gap-1.5">
-            {SIGNATURE_CAKES.map((cake) => (
-              <span
-                key={cake.src}
-                className="relative inline-flex h-[52px] w-[52px] overflow-hidden rounded-xl border border-[var(--color-line)] bg-[var(--color-surface-2)]"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={cake.src} alt={cake.alt} className="h-full w-full object-cover" />
-              </span>
-            ))}
-          </div>
-          <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-[var(--color-espresso)]">소진담 시그니처 실물 케이크</p>
-            <p className="mt-0.5 text-[12px] leading-snug text-[var(--color-cocoa)]">
-              초코생딸기 · 딸기 퐁듀 · 딸기 티라미수
-            </p>
-          </div>
-        </div>
-
         <Link
           href="/admin/login"
-          className="mt-4 inline-flex min-h-11 w-full items-center justify-center text-sm font-semibold text-[var(--color-amber-dark)]"
+          className="mt-5 inline-flex min-h-11 w-full items-center justify-center text-sm font-semibold text-[var(--color-amber-dark)]"
         >
           사장님 관리 화면
         </Link>
