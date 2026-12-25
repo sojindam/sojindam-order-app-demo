@@ -131,7 +131,11 @@ export async function deliverWebhook(
       "User-Agent": "Sojindam-Seosan-Order/1.0",
     };
     const secret = await getWebhookSecret();
-    if (secret) headers["X-Sojindam-Signature"] = signWebhookBody(body, secret);
+    if (secret) {
+      const signature = signWebhookBody(body, secret);
+      headers["X-Sojindam-Signature"] = signature;
+      headers["X-Hub-Signature-256"] = signature;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
