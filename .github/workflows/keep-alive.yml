@@ -14,10 +14,61 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
-      - name: Ping health endpoint
+      - name: Wake service and confirm liveness
         run: |
-          curl -fsS --max-time 90 --retry 2 --retry-delay 5 \
-            -w "\nHTTP %{http_code} in %{time_total}s\n" \
-            "https://sojindam-order-app.onrender.com/api/health"
+          set -u
+          live_url="https://sojindam-order-app.onrender.com/api/live"
+          health_url="https://sojindam-order-app.onrender.com/api/health"
+          deadline=$((SECONDS + 240))
+          delay=8
+          url="$live_url"
+
+          while true; do
+            body_file="$(mktemp)"
+            code="$(curl -sS -o "$body_file" -w "%{http_code}" --max-time 70 -A "sojindam-github-keep-alive" "$url" || true)"
+            if [ -z "$code" ]; then
+              code="000"
+            fi
+            echo "GET $url -> HTTP $code"
+            if [ -s "$body_file" ]; then
+              cat "$body_file"
+              echo
+            fi
+
+            if [ "$code" = "200" ]; then
+              rm -f "$body_file"
+              exit 0
+            fi
+
+            # Older deploys do not have /api/live yet. Fall back without treating 404 as fatal.
+            if [ "$code" = "404" ] && [ "$url" = "$live_url" ]; then
+              echo "Live endpoint missing; falling back to /api/health"
+              url="$health_url"
+              rm -f "$body_file"
+              continue
+            fi
+
+            rm -f "$body_file"
+
+            case "$code" in
+              000|404|429|502|503|504)
+                ;;
+              *)
+                echo "Unexpected status $code from keep-alive ping"
+                exit 1
+                ;;
+            esac
+
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "Keep-alive failed after cold-start retries; last HTTP $code"
+              exit 1
+            fi
+
+            echo "Retrying in ${delay}s (Render free-tier spin-up can take a few minutes)"
+            sleep "$delay"
+            if [ "$delay" -lt 20 ]; then
+              delay=$((delay + 4))
+            fi
+          done

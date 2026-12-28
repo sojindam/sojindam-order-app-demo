@@ -11,7 +11,8 @@
     "start": "next start --hostname 0.0.0.0 --port ${PORT:-3000}",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "verify": "npm run typecheck && npm run lint && npm run build"
+    "test": "node --experimental-strip-types --test scripts/*.test.ts",
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "dependencies": {
     "@tailwindcss/turbopack": "4.3.3",
