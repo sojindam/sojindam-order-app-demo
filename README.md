@@ -59,7 +59,15 @@ npm start
 
 `DATABASE_URL`이 설정되면 Neon 같은 PostgreSQL에 연결합니다. 연결 문자열은 환경변수로만 넣고 저장소에 커밋하지 않습니다. 값이 없으면 첫 실행 시 `data/sojindam.sqlite`에 메뉴, 데모 거래처, 관리자 PIN 해시가 생성됩니다. `data/`에 쓸 수 없으면 OS 임시 폴더의 `sojindam-data`를 사용합니다. 경로는 `SOJINDAM_DB_PATH`로 바꿀 수 있습니다.
 
-로그인 세션과 요청 제한은 DB에 저장되어 서버가 재시작돼도 유지됩니다. `/api/health`는 현재 DB 종류만 `"db": "postgres"` 또는 `"sqlite"`로 알려 줍니다.
+로그인 세션과 요청 제한은 DB에 저장되어 서버가 재시작돼도 유지됩니다. `/api/health`는 현재 DB 종류만 `"db": "postgres"` 또는 `"sqlite"`로 알려 주며, 이 확인을 위해 DB에 연결합니다. `/api/live`는 DB에 연결하지 않고 프로세스 생존만 알려 줍니다.
+
+## Render 무료 플랜 keep-alive
+
+Render 무료 웹 서비스는 외부 요청이 15분 없으면 잠들고, 다시 깨어나는 동안 API는 `502`를 돌려 줄 수 있습니다. GitHub Actions 예약 실행은 지연·누락될 수 있어 10분 cron만으로는 잠금을 막기 어렵습니다.
+
+배포된 Render 인스턴스는 `RENDER_EXTERNAL_URL`의 `/api/live`를 10분마다 호출해 잠들지 않게 합니다. 이 호출은 Neon DB를 깨우지 않습니다. 서버가 재시작되거나 잠든 뒤에는 GitHub Actions `.github/workflows/keep-alive.yml`이 `/api/live`를 다시 호출해 깨웁니다. cold start 동안의 `502`/`429`는 최대 4분까지 재시도합니다. `/api/live`가 아직 없는 이전 배포에서는 `/api/health`로 넘어갑니다.
+
+Actions 화면에서 **Keep Render App Warm**을 수동 실행할 수도 있습니다. 저장소가 60일 동안 활동이 없으면 GitHub가 예약 워크플로를 끄므로, 그때는 Actions에서 워크플로를 다시 켜야 합니다. 무료 인스턴스 시간(월 750시간)을 거의 다 쓰면 Render가 서비스를 중지합니다.
 
 ## 앱 푸시 알림
 
