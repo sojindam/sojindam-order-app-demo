@@ -1,4 +1,5 @@
 import { findOpenOrder, getDepositSettings, insertOrder, listPartnerOrders, replaceOrder } from "@/lib/db";
+import { isPastDeliveryDate } from "@/lib/format";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { resolveOrderItems } from "@/lib/orders";
@@ -25,6 +26,9 @@ export async function POST(request: Request) {
 
   const parsed = orderWriteSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
+  if (isPastDeliveryDate(parsed.data.deliveryDate)) {
+    return jsonError("지난 날짜로는 발주할 수 없습니다.");
+  }
 
   const resolved = await resolveOrderItems(parsed.data.items);
   if (!resolved.ok) return jsonError(resolved.message);

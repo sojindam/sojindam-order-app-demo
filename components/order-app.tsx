@@ -12,8 +12,10 @@ import {
   DEFAULT_ORDER_CUTOFF,
   formatCutoffLabel,
   formatDeliveryDate,
+  addDays,
   formatKRW,
   isPastCutoff,
+  todaySeoul,
   tomorrowSeoul,
 } from "@/lib/format";
 import { formatKakaoOrder } from "@/lib/kakao";
@@ -41,7 +43,8 @@ export function OrderApp() {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [pastOrders, setPastOrders] = useState<OrderRecord[]>([]);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
-  const [deliveryDate, setDeliveryDate] = useState(tomorrowSeoul());
+  const today = todaySeoul();
+  const [deliveryDate, setDeliveryDate] = useState(today);
   const [category, setCategory] = useState<string>("전체");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -351,6 +354,7 @@ export function OrderApp() {
             onClick={() => {
               setReceipt(null);
               setQuantities({});
+              setDeliveryDate(todaySeoul());
             }}
             className="pressable min-h-12 rounded-2xl bg-[var(--color-amber)] font-semibold text-white"
           >
@@ -492,7 +496,7 @@ export function OrderApp() {
           className="pressable float-shadow mx-auto flex min-h-14 w-full max-w-lg items-center justify-between rounded-[20px] bg-[var(--color-espresso)] px-4 text-white"
         >
           <span className="text-sm font-semibold">
-            총 {totals.cakePans}판 / 쿠키 {totals.cookieCount}개
+            {formatDeliveryDate(deliveryDate)} · 총 {totals.cakePans}판 / 쿠키 {totals.cookieCount}개
           </span>
           <span className="flex items-center gap-2">
             <span className="text-base font-bold tabular">{formatKRW(totals.grandTotal)}</span>
@@ -517,15 +521,42 @@ export function OrderApp() {
             <label className="mt-4 block text-sm font-semibold" htmlFor="delivery">
               납품일
             </label>
+            <div className="mt-2 flex gap-2">
+              {[
+                { label: "오늘", value: today },
+                { label: "내일", value: tomorrowSeoul() },
+                { label: "모레", value: addDays(today, 2) },
+              ].map((chip) => (
+                <button
+                  key={chip.value}
+                  type="button"
+                  onClick={() => setDeliveryDate(chip.value)}
+                  className={`min-h-11 flex-1 rounded-2xl text-sm font-semibold ${
+                    deliveryDate === chip.value
+                      ? "bg-[var(--color-espresso)] text-white"
+                      : "bg-[var(--color-surface-2)] text-[var(--color-cocoa)]"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
             <input
               id="delivery"
               type="date"
+              min={editId && deliveryDate < today ? deliveryDate : today}
               value={deliveryDate}
-              onChange={(event) => setDeliveryDate(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (!next) return;
+                if (next < today && !(editId && next === deliveryDate)) return;
+                setDeliveryDate(next);
+              }}
               lang="ko"
               className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-4 text-base"
             />
             <p className="mt-1 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(deliveryDate)} 납품</p>
+            <p className="mt-1 text-sm text-[var(--color-muted)]">오늘 이후 날짜를 골라 미리 발주할 수 있습니다.</p>
             {isPastCutoff(deliveryDate, new Date(), cutoff) ? (
               <p className="mt-2 rounded-2xl bg-[var(--color-highlight)] px-3 py-2 text-sm text-[var(--color-amber-dark)]">
                 전일 {cutoffLabel} 마감이 지났습니다. 테스트·긴급 발주는 계속 넣을 수 있습니다.

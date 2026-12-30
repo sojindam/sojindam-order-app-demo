@@ -10,7 +10,7 @@ import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { compressMenuPhoto, parseKrwInput } from "@/lib/compress-image";
 import { isAwaitingDeposit } from "@/lib/deposit";
-import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatKstDateTime, seoulNowParts, tomorrowSeoul } from "@/lib/format";
+import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatKstDateTime, seoulNowParts, todaySeoul, tomorrowSeoul } from "@/lib/format";
 import { MENU_CATEGORIES } from "@/lib/seed";
 import type { DailySummary, DepositSettings, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord, SettlementItemRow } from "@/lib/types";
 
@@ -31,7 +31,7 @@ export function AdminApp() {
   const showToast = useToast();
   const [tab, setTab] = useState<Tab>("live");
   const [manageTab, setManageTab] = useState<ManageTab>("partners");
-  const [date, setDate] = useState(tomorrowSeoul());
+  const [date, setDate] = useState(todaySeoul());
   const [month, setMonth] = useState(currentMonthSeoul());
   const [todaySummary, setTodaySummary] = useState<DailySummary | null>(null);
   const [summary, setSummary] = useState<DailySummary | null>(null);
@@ -488,19 +488,40 @@ export function AdminApp() {
 }
 
 function DatePicker({ date, onChange }: { date: string; onChange: (value: string) => Promise<void> | void }) {
+  const today = todaySeoul();
+  const tomorrow = tomorrowSeoul();
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <label className="text-sm font-semibold">
-        납품일
-        <input
-          type="date"
-          value={date}
-          onChange={(event) => onChange(event.target.value)}
-          lang="ko"
-          className="mt-2 block min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-4"
-        />
-      </label>
-      <p className="pb-3 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(date)}</p>
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        {[
+          { label: "오늘", value: today },
+          { label: "내일", value: tomorrow },
+        ].map((chip) => (
+          <button
+            key={chip.value}
+            type="button"
+            onClick={() => onChange(chip.value)}
+            className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
+              date === chip.value ? "bg-[var(--color-espresso)] text-white" : "bg-white text-[var(--color-cocoa)]"
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-sm font-semibold">
+          납품일
+          <input
+            type="date"
+            value={date}
+            onChange={(event) => onChange(event.target.value)}
+            lang="ko"
+            className="mt-2 block min-h-12 rounded-2xl border border-[var(--color-line-strong)] bg-white px-4"
+          />
+        </label>
+        <p className="pb-3 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(date)}</p>
+      </div>
     </div>
   );
 }
@@ -539,6 +560,7 @@ function OrderCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className={`font-semibold ${canceled ? "text-[var(--color-muted)] line-through" : ""}`}>{order.partnerName}</h3>
+          <p className="text-sm font-semibold text-[var(--color-cocoa)]">납품일 {formatDeliveryDate(order.deliveryDate)}</p>
           <p className="text-sm text-[var(--color-cocoa)]">
             케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개 · {formatKRW(order.grandTotal)}
           </p>

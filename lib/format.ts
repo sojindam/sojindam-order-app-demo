@@ -63,8 +63,16 @@ export function formatDeliveryDate(isoDate: string): string {
   return `${isoDate} (${weekdayKo(isoDate)})`;
 }
 
+export function todaySeoul(): string {
+  return seoulNowParts().date;
+}
+
 export function tomorrowSeoul(): string {
-  return addDays(seoulNowParts().date, 1);
+  return addDays(todaySeoul(), 1);
+}
+
+export function isPastDeliveryDate(deliveryDate: string, now = new Date()): boolean {
+  return deliveryDate < seoulNowParts(now).date;
 }
 
 export function currentMonthSeoul(): string {

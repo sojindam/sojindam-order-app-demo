@@ -127,7 +127,7 @@ export function OrderHistory() {
             <li key={order.id} className={`card-surface p-4 ${order.status === "취소" ? "opacity-70" : ""}`}>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="font-semibold">{formatDeliveryDate(order.deliveryDate)}</p>
+                  <p className="font-semibold">납품일 {formatDeliveryDate(order.deliveryDate)}</p>
                   <p className="text-sm text-[var(--color-cocoa)]">
                     케이크 {order.cakePans}판 · 쿠키 {order.cookieCount}개
                   </p>

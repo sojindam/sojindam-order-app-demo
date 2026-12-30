@@ -1,5 +1,6 @@
-import { cancelPartnerOrder, getDepositSettings, getOrder, replaceOrder } from "@/lib/db";
+import { cancelPartnerOrder, findOpenOrder, getDepositSettings, getOrder, replaceOrder } from "@/lib/db";
 import { isPartnerEditable } from "@/lib/deposit";
+import { isPastDeliveryDate } from "@/lib/format";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { resolveOrderItems } from "@/lib/orders";
@@ -35,6 +36,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const parsed = orderWriteSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
+  if (isPastDeliveryDate(parsed.data.deliveryDate) && parsed.data.deliveryDate !== order.deliveryDate) {
+    return jsonError("지난 날짜로는 발주할 수 없습니다.");
+  }
+  if (parsed.data.deliveryDate !== order.deliveryDate) {
+    const conflict = await findOpenOrder(auth.partner.id, parsed.data.deliveryDate);
+    if (conflict && conflict.id !== order.id) {
+      return jsonError("해당 납품일에 이미 진행 중인 발주가 있습니다. 주문내역에서 그 발주를 수정해 주세요.", 409);
+    }
+  }
   const resolved = await resolveOrderItems(parsed.data.items);
   if (!resolved.ok) return jsonError(resolved.message);
 
