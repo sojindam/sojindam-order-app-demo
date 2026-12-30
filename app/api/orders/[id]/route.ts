@@ -40,7 +40,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const updated = await replaceOrder(id, {
     deliveryDate: parsed.data.deliveryDate,
-    note: parsed.data.note ?? "",
+    note: parsed.data.note ?? order.note,
     cakePans: resolved.totals.cakePans,
     cookieCount: resolved.totals.cookieCount,
     supplyAmount: resolved.totals.supplyAmount,

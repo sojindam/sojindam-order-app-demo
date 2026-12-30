@@ -42,7 +42,6 @@ export function OrderApp() {
   const [pastOrders, setPastOrders] = useState<OrderRecord[]>([]);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [deliveryDate, setDeliveryDate] = useState(tomorrowSeoul());
-  const [note, setNote] = useState("");
   const [category, setCategory] = useState<string>("전체");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -96,7 +95,6 @@ export function OrderApp() {
           const current = await api<{ order: OrderRecord }>(`/api/orders/${editId}`);
           if (cancelled) return;
           setDeliveryDate(current.order.deliveryDate);
-          setNote(current.order.note);
           const nextQty: Record<string, number> = {};
           for (const item of current.order.items) nextQty[item.menuItemId] = item.quantity;
           setQuantities(nextQty);
@@ -190,7 +188,6 @@ export function OrderApp() {
       return;
     }
     setQuantities(nextQty);
-    setNote(lastOrder.note);
     if (skipped.length > 0) {
       showToast(`품절된 메뉴(${skipped.join(", ")})는 제외하고 담았습니다.`);
       return;
@@ -205,7 +202,7 @@ export function OrderApp() {
       const items = Object.entries(quantities)
         .filter(([, quantity]) => quantity > 0)
         .map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
-      const payload = { deliveryDate, note, items, depositorName: depositorName.trim() || partner?.name };
+      const payload = { deliveryDate, items, depositorName: depositorName.trim() || partner?.name };
       const data = editId
         ? await api<{ order: OrderRecord }>(`/api/orders/${editId}`, {
             method: "PATCH",
@@ -354,7 +351,6 @@ export function OrderApp() {
             onClick={() => {
               setReceipt(null);
               setQuantities({});
-              setNote("");
             }}
             className="pressable min-h-12 rounded-2xl bg-[var(--color-amber)] font-semibold text-white"
           >
@@ -537,17 +533,6 @@ export function OrderApp() {
             ) : (
               <p className="mt-2 text-sm text-[var(--color-muted)]">기본 마감은 {cutoffLabel}까지입니다.</p>
             )}
-
-            <label className="mt-4 block text-sm font-semibold" htmlFor="note">
-              요청사항
-            </label>
-            <textarea
-              id="note"
-              value={note}
-              onChange={(event) => setNote(event.target.value.slice(0, 200))}
-              className="mt-2 min-h-24 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-4 py-3 text-base"
-              placeholder="예: 오후 2시 이전 납품"
-            />
 
             <ul className="mt-4 space-y-2">
               {selectedItems.map((item) => (

@@ -35,7 +35,7 @@ export const depositorNameSchema = z
 
 export const orderWriteSchema = z.object({
   deliveryDate: isoDateSchema,
-  note: z.string().max(200).optional().default(""),
+  note: z.string().max(200).optional(),
   items: z.array(orderItemSchema).min(1),
   depositorName: depositorNameSchema,
 });
