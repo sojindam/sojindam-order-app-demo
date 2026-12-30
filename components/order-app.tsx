@@ -7,7 +7,7 @@ import { DepositPanel, DepositStatusBadge } from "@/components/deposit-panel";
 import { OPEN_CHECKOUT_EVENT, PartnerNav } from "@/components/partner-nav";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
-import { isPartnerCancelable } from "@/lib/deposit";
+import { isPartnerCancelable, isPartnerEditable } from "@/lib/deposit";
 import {
   DEFAULT_ORDER_CUTOFF,
   formatCutoffLabel,
@@ -45,6 +45,7 @@ export function OrderApp() {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const today = todaySeoul();
   const [deliveryDate, setDeliveryDate] = useState(today);
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(editId);
   const [category, setCategory] = useState<string>("전체");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -97,6 +98,7 @@ export function OrderApp() {
         if (editId) {
           const current = await api<{ order: OrderRecord }>(`/api/orders/${editId}`);
           if (cancelled) return;
+          setEditingOrderId(current.order.id);
           setDeliveryDate(current.order.deliveryDate);
           const nextQty: Record<string, number> = {};
           for (const item of current.order.items) nextQty[item.menuItemId] = item.quantity;
@@ -126,6 +128,33 @@ export function OrderApp() {
   const selectedItems = menu.filter((item) => (quantities[item.id] ?? 0) > 0);
   const menuById = useMemo(() => new Map(menu.map((item) => [item.id, item])), [menu]);
   const cutoffLabel = formatCutoffLabel(cutoff);
+  const minDeliveryDate = editingOrderId && deliveryDate < today ? deliveryDate : today;
+
+  function quantitiesFromOrder(order: OrderRecord) {
+    const nextQty: Record<string, number> = {};
+    for (const item of order.items) nextQty[item.menuItemId] = item.quantity;
+    return nextQty;
+  }
+
+  function findOpenOrderForDate(date: string) {
+    return (
+      pastOrders.find((order) => order.deliveryDate === date && isPartnerEditable(order.status)) ?? null
+    );
+  }
+
+  function changeDeliveryDate(next: string) {
+    if (!next || next === deliveryDate) return;
+    if (next < today && !(editingOrderId && next === deliveryDate)) return;
+    setDeliveryDate(next);
+    const existing = findOpenOrderForDate(next);
+    if (existing) {
+      setEditingOrderId(existing.id);
+      setQuantities(quantitiesFromOrder(existing));
+      showToast(`${formatDeliveryDate(next)} 발주를 불러왔습니다.`);
+      return;
+    }
+    setEditingOrderId(null);
+  }
 
   function openCheckout() {
     if (selectedCount === 0) {
@@ -206,8 +235,8 @@ export function OrderApp() {
         .filter(([, quantity]) => quantity > 0)
         .map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
       const payload = { deliveryDate, items, depositorName: depositorName.trim() || partner?.name };
-      const data = editId
-        ? await api<{ order: OrderRecord }>(`/api/orders/${editId}`, {
+      const data = editingOrderId
+        ? await api<{ order: OrderRecord }>(`/api/orders/${editingOrderId}`, {
             method: "PATCH",
             body: JSON.stringify(payload),
           })
@@ -217,6 +246,10 @@ export function OrderApp() {
           });
       setCheckoutOpen(false);
       setReceipt(data.order);
+      setPastOrders((current) => {
+        const without = current.filter((order) => order.id !== data.order.id);
+        return [data.order, ...without];
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : "발주에 실패했습니다.";
       setError(message);
@@ -354,6 +387,7 @@ export function OrderApp() {
             onClick={() => {
               setReceipt(null);
               setQuantities({});
+              setEditingOrderId(null);
               setDeliveryDate(todaySeoul());
             }}
             className="pressable min-h-12 rounded-2xl bg-[var(--color-amber)] font-semibold text-white"
@@ -377,6 +411,39 @@ export function OrderApp() {
           <button type="button" onClick={logout} className="min-h-11 rounded-full px-3 text-sm text-[var(--color-cocoa)]">
             나가기
           </button>
+        </div>
+        <div className="mt-2 flex items-center gap-1.5">
+          <span className="sr-only" id="delivery-label">
+            납품일
+          </span>
+          {[
+            { label: "오늘", value: today },
+            { label: "내일", value: tomorrowSeoul() },
+            { label: "모레", value: addDays(today, 2) },
+          ].map((chip) => (
+            <button
+              key={chip.value}
+              type="button"
+              onClick={() => changeDeliveryDate(chip.value)}
+              className={`min-h-10 shrink-0 rounded-full px-2.5 text-[13px] font-semibold ${
+                deliveryDate === chip.value
+                  ? "bg-[var(--color-espresso)] text-white"
+                  : "bg-[var(--color-surface-2)] text-[var(--color-cocoa)]"
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+          <input
+            id="delivery"
+            type="date"
+            aria-labelledby="delivery-label"
+            min={minDeliveryDate}
+            value={deliveryDate}
+            onChange={(event) => changeDeliveryDate(event.target.value)}
+            lang="ko"
+            className="min-h-10 min-w-0 flex-1 rounded-2xl border border-[var(--color-line-strong)] bg-white px-2 text-sm"
+          />
         </div>
         <label className="sr-only" htmlFor="menu-search">
           메뉴 검색
@@ -407,7 +474,7 @@ export function OrderApp() {
       </header>
 
       <main className="px-4 py-4">
-        {lastOrder && !editId ? (
+        {lastOrder && !editingOrderId ? (
           <button
             type="button"
             onClick={reorderLast}
@@ -516,47 +583,10 @@ export function OrderApp() {
           >
             <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-[var(--color-line)]" />
             <h2 id="checkout-title" className="text-xl font-bold">
-              {editId ? "발주 수정" : "발주 확인"}
+              {editingOrderId ? "발주 수정" : "발주 확인"}
             </h2>
-            <label className="mt-4 block text-sm font-semibold" htmlFor="delivery">
-              납품일
-            </label>
-            <div className="mt-2 flex gap-2">
-              {[
-                { label: "오늘", value: today },
-                { label: "내일", value: tomorrowSeoul() },
-                { label: "모레", value: addDays(today, 2) },
-              ].map((chip) => (
-                <button
-                  key={chip.value}
-                  type="button"
-                  onClick={() => setDeliveryDate(chip.value)}
-                  className={`min-h-11 flex-1 rounded-2xl text-sm font-semibold ${
-                    deliveryDate === chip.value
-                      ? "bg-[var(--color-espresso)] text-white"
-                      : "bg-[var(--color-surface-2)] text-[var(--color-cocoa)]"
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-            <input
-              id="delivery"
-              type="date"
-              min={editId && deliveryDate < today ? deliveryDate : today}
-              value={deliveryDate}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (!next) return;
-                if (next < today && !(editId && next === deliveryDate)) return;
-                setDeliveryDate(next);
-              }}
-              lang="ko"
-              className="mt-2 min-h-12 w-full rounded-2xl border border-[var(--color-line-strong)] bg-white px-4 text-base"
-            />
-            <p className="mt-1 text-sm text-[var(--color-cocoa)]">{formatDeliveryDate(deliveryDate)} 납품</p>
-            <p className="mt-1 text-sm text-[var(--color-muted)]">오늘 이후 날짜를 골라 미리 발주할 수 있습니다.</p>
+            <p className="mt-4 text-sm font-semibold">납품일</p>
+            <p className="mt-1 text-lg font-semibold">{formatDeliveryDate(deliveryDate)} 납품</p>
             {isPastCutoff(deliveryDate, new Date(), cutoff) ? (
               <p className="mt-2 rounded-2xl bg-[var(--color-highlight)] px-3 py-2 text-sm text-[var(--color-amber-dark)]">
                 전일 {cutoffLabel} 마감이 지났습니다. 테스트·긴급 발주는 계속 넣을 수 있습니다.
@@ -608,7 +638,7 @@ export function OrderApp() {
               onClick={submitOrder}
               className="pressable mt-4 min-h-12 w-full rounded-2xl bg-[var(--color-amber)] text-base font-semibold text-white disabled:opacity-50"
             >
-              {busy ? "저장 중..." : editId ? "발주 수정하기" : "발주 넣기"}
+              {busy ? "저장 중..." : editingOrderId ? "발주 수정하기" : "발주 넣기"}
             </button>
           </section>
         </div>
