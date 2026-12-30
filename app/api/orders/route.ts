@@ -32,7 +32,7 @@ export async function POST(request: Request) {
   const existing = await findOpenOrder(auth.partner.id, parsed.data.deliveryDate);
   const payload = {
     deliveryDate: parsed.data.deliveryDate,
-    note: parsed.data.note ?? "",
+    note: parsed.data.note ?? existing?.note ?? "",
     cakePans: resolved.totals.cakePans,
     cookieCount: resolved.totals.cookieCount,
     supplyAmount: resolved.totals.supplyAmount,
