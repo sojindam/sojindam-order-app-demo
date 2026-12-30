@@ -11,6 +11,7 @@ import { api } from "@/lib/client";
 import { compressMenuPhoto, parseKrwInput } from "@/lib/compress-image";
 import { isAwaitingDeposit } from "@/lib/deposit";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatKstDateTime, seoulNowParts, todaySeoul, tomorrowSeoul } from "@/lib/format";
+import { useVisibleRefresh } from "@/lib/visible-refresh";
 import { MENU_CATEGORIES } from "@/lib/seed";
 import type { DailySummary, DepositSettings, MenuItem, MonthlySettlement, NotificationRecord, OrderRecord, OrderStatus, PartnerRecord, SettlementItemRow } from "@/lib/types";
 
@@ -45,6 +46,15 @@ export function AdminApp() {
   const [notice, setNotice] = useState("");
   const [kpiFlash, setKpiFlash] = useState(false);
   const today = seoulNowParts().date;
+  const dateRef = useRef(date);
+  const monthRef = useRef(month);
+  const tabRef = useRef(tab);
+
+  useEffect(() => {
+    dateRef.current = date;
+    monthRef.current = month;
+    tabRef.current = tab;
+  }, [date, month, tab]);
 
   async function ensureAdmin() {
     const session = await api<{ session: { role: string } | null }>("/api/auth/session");
@@ -100,14 +110,41 @@ export function AdminApp() {
   const todayAwaitingDeposit = (todaySummary?.orders ?? []).filter((order) => isAwaitingDeposit(order.status)).length;
   const visibleLiveOrders = (summary?.orders ?? []).filter((order) => !awaitingOnly || isAwaitingDeposit(order.status));
 
+  function applyOrder(order: OrderRecord) {
+    const patch = (summary: DailySummary | null) => {
+      if (!summary) return summary;
+      const exists = summary.orders.some((item) => item.id === order.id);
+      if (!exists && order.deliveryDate !== summary.date) return summary;
+      const orders = exists
+        ? summary.orders.map((item) => (item.id === order.id ? order : item))
+        : [...summary.orders, order];
+      return { ...summary, orders };
+    };
+    setSummary((current) => patch(current));
+    setTodaySummary((current) => patch(current));
+  }
+
+  async function refreshOwnerData() {
+    const currentDate = dateRef.current;
+    const currentMonth = monthRef.current;
+    const jobs: Array<Promise<unknown>> = [loadDaily(currentDate), loadToday()];
+    if (tabRef.current === "settle") jobs.push(loadSettle(currentMonth));
+    await Promise.all(jobs);
+  }
+
+  useVisibleRefresh(() => {
+    refreshOwnerData().catch(() => undefined);
+  });
+
   async function changeStatus(orderId: string, status: OrderStatus) {
     setError("");
     try {
-      await api(`/api/admin/orders/${orderId}`, {
+      const result = await api<{ order: OrderRecord }>(`/api/admin/orders/${orderId}`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      await Promise.all([loadDaily(), loadToday(), loadSettle()]);
+      if (result.order) applyOrder(result.order);
+      await refreshOwnerData();
       showToast(status === "취소" ? "발주를 취소했습니다." : `${status} 상태로 바꿨습니다.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "상태를 바꾸지 못했습니다.");
@@ -117,8 +154,9 @@ export function AdminApp() {
   async function confirmDeposit(orderId: string) {
     setError("");
     try {
-      await api(`/api/admin/orders/${orderId}/confirm-deposit`, { method: "POST" });
-      await Promise.all([loadDaily(), loadToday(), loadSettle()]);
+      const result = await api<{ order: OrderRecord }>(`/api/admin/orders/${orderId}/confirm-deposit`, { method: "POST" });
+      if (result.order) applyOrder(result.order);
+      await refreshOwnerData();
       showToast("입금을 확인하고 발주를 확정했습니다.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "입금을 확인하지 못했습니다.");
@@ -129,7 +167,13 @@ export function AdminApp() {
     setError("");
     try {
       await api(`/api/admin/orders/${orderId}`, { method: "DELETE", cache: "no-store" });
-      await Promise.all([loadDaily(), loadToday(), loadSettle()]);
+      setSummary((current) =>
+        current ? { ...current, orders: current.orders.filter((order) => order.id !== orderId) } : current,
+      );
+      setTodaySummary((current) =>
+        current ? { ...current, orders: current.orders.filter((order) => order.id !== orderId) } : current,
+      );
+      await refreshOwnerData();
       showToast("취소된 발주를 삭제했습니다.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "삭제하지 못했습니다.");
@@ -164,14 +208,9 @@ export function AdminApp() {
   function handleLiveEvent(notification: NotificationRecord) {
     setKpiFlash(true);
     window.setTimeout(() => setKpiFlash(false), 900);
-    if (notification.deliveryDate === date) {
-      loadDaily(date).catch(() => undefined);
-    }
-    if (notification.deliveryDate === today) {
-      loadToday().catch(() => undefined);
-    }
-    if (notification.deliveryDate.startsWith(month)) {
-      loadSettle(month).catch(() => undefined);
+    refreshOwnerData().catch(() => undefined);
+    if (notification.deliveryDate.startsWith(monthRef.current) && tabRef.current !== "settle") {
+      loadSettle(monthRef.current).catch(() => undefined);
     }
   }
 

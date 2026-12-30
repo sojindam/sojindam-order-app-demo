@@ -1,4 +1,4 @@
-const CACHE = "sojindam-shell-v3";
+const CACHE = "sojindam-shell-v4";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -46,13 +46,18 @@ self.addEventListener("push", (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
-      tag: payload.tag,
-      data: { url: payload.url || "/admin" },
-    }),
+    Promise.all([
+      self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        tag: payload.tag,
+        data: { url: payload.url || "/admin" },
+      }),
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) client.postMessage({ type: "sojindam-refresh" });
+      }),
+    ]),
   );
 });
 
