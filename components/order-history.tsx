@@ -10,6 +10,7 @@ import { api } from "@/lib/client";
 import { isPartnerCancelable, isPartnerEditable } from "@/lib/deposit";
 import { formatDeliveryDate, formatKRW } from "@/lib/format";
 import { formatKakaoOrder } from "@/lib/kakao";
+import { useVisibleRefresh } from "@/lib/visible-refresh";
 import type { DepositSettings, OrderRecord } from "@/lib/types";
 
 const EMPTY_DEPOSIT: DepositSettings = { bankName: "", accountNumber: "", accountHolder: "", guideNote: "" };
@@ -72,6 +73,15 @@ export function OrderHistory() {
       cancelled = true;
     };
   }, [router]);
+
+  useVisibleRefresh(() => {
+    api<{ orders: OrderRecord[]; deposit?: DepositSettings }>("/api/orders")
+      .then((data) => {
+        setOrders(data.orders);
+        if (data.deposit) setDeposit(data.deposit);
+      })
+      .catch(() => undefined);
+  });
 
   async function cancelOrder(id: string) {
     setCancelingId(id);

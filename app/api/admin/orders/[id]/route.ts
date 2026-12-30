@@ -25,8 +25,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   const updated = await updateOrderStatus(id, parsed.data.status);
-  if (updated && parsed.data.status === STATUS_CANCELED && order.status !== STATUS_CANCELED) {
-    await notifyOrderEvent("order_canceled", updated);
+  if (updated && parsed.data.status !== order.status) {
+    await notifyOrderEvent(parsed.data.status === STATUS_CANCELED ? "order_canceled" : "order_updated", updated);
   }
   return jsonOk({ ok: true, order: updated });
 }

@@ -8,6 +8,7 @@ import { OPEN_CHECKOUT_EVENT, PartnerNav } from "@/components/partner-nav";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { isPartnerCancelable, isPartnerEditable } from "@/lib/deposit";
+import { useVisibleRefresh } from "@/lib/visible-refresh";
 import {
   DEFAULT_ORDER_CUTOFF,
   formatCutoffLabel,
@@ -171,6 +172,13 @@ export function OrderApp() {
       delete document.body.dataset.orderReceipt;
     };
   }, [receipt]);
+
+  useVisibleRefresh(() => {
+    if (!receipt) return;
+    api<{ order: OrderRecord }>(`/api/orders/${receipt.id}`)
+      .then((data) => setReceipt(data.order))
+      .catch(() => undefined);
+  });
 
   useEffect(() => {
     const onOpen = () => openCheckout();

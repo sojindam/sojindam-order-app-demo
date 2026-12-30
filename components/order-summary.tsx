@@ -6,6 +6,7 @@ import { PartnerNav } from "@/components/partner-nav";
 import { api } from "@/lib/client";
 import { isConfirmedLedgerStatus } from "@/lib/deposit";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatOrderItemSummary, sortOrderItems } from "@/lib/format";
+import { useVisibleRefresh } from "@/lib/visible-refresh";
 import type { OrderRecord, SettlementItemRow } from "@/lib/types";
 
 export function OrderSummary() {
@@ -37,6 +38,12 @@ export function OrderSummary() {
       cancelled = true;
     };
   }, [router]);
+
+  useVisibleRefresh(() => {
+    api<{ orders: OrderRecord[] }>("/api/orders")
+      .then((data) => setOrders(data.orders))
+      .catch(() => undefined);
+  });
 
   const monthOrders = useMemo(
     () =>
