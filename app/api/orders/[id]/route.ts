@@ -1,6 +1,6 @@
 import { cancelPartnerOrder, findOpenOrder, getDepositSettings, getOrder, replaceOrder } from "@/lib/db";
 import { isPartnerEditable } from "@/lib/deposit";
-import { isPastDeliveryDate } from "@/lib/format";
+import { isTooSoonPartnerDeliveryDate } from "@/lib/format";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { resolveOrderItems } from "@/lib/orders";
@@ -36,8 +36,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const parsed = orderWriteSchema.safeParse(await readJson(request));
   if (!parsed.success) return jsonError(firstZodError(parsed.error));
-  if (isPastDeliveryDate(parsed.data.deliveryDate) && parsed.data.deliveryDate !== order.deliveryDate) {
-    return jsonError("지난 날짜로는 발주할 수 없습니다.");
+  if (isTooSoonPartnerDeliveryDate(parsed.data.deliveryDate) && parsed.data.deliveryDate !== order.deliveryDate) {
+    return jsonError("납품일은 내일부터 선택할 수 있습니다.");
   }
   if (parsed.data.deliveryDate !== order.deliveryDate) {
     const conflict = await findOpenOrder(auth.partner.id, parsed.data.deliveryDate);

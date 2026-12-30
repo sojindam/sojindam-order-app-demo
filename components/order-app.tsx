@@ -44,7 +44,8 @@ export function OrderApp() {
   const [pastOrders, setPastOrders] = useState<OrderRecord[]>([]);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const today = todaySeoul();
-  const [deliveryDate, setDeliveryDate] = useState(today);
+  const earliestDeliveryDate = tomorrowSeoul();
+  const [deliveryDate, setDeliveryDate] = useState(earliestDeliveryDate);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(editId);
   const [category, setCategory] = useState<string>("전체");
   const [query, setQuery] = useState("");
@@ -128,7 +129,7 @@ export function OrderApp() {
   const selectedItems = menu.filter((item) => (quantities[item.id] ?? 0) > 0);
   const menuById = useMemo(() => new Map(menu.map((item) => [item.id, item])), [menu]);
   const cutoffLabel = formatCutoffLabel(cutoff);
-  const minDeliveryDate = editingOrderId && deliveryDate < today ? deliveryDate : today;
+  const minDeliveryDate = editingOrderId && deliveryDate < earliestDeliveryDate ? deliveryDate : earliestDeliveryDate;
 
   function quantitiesFromOrder(order: OrderRecord) {
     const nextQty: Record<string, number> = {};
@@ -144,7 +145,7 @@ export function OrderApp() {
 
   function changeDeliveryDate(next: string) {
     if (!next || next === deliveryDate) return;
-    if (next < today && !(editingOrderId && next === deliveryDate)) return;
+    if (next < earliestDeliveryDate && !(editingOrderId && next === deliveryDate)) return;
     setDeliveryDate(next);
     const existing = findOpenOrderForDate(next);
     if (existing) {
@@ -388,7 +389,7 @@ export function OrderApp() {
               setReceipt(null);
               setQuantities({});
               setEditingOrderId(null);
-              setDeliveryDate(todaySeoul());
+              setDeliveryDate(tomorrowSeoul());
             }}
             className="pressable min-h-12 rounded-2xl bg-[var(--color-amber)] font-semibold text-white"
           >
@@ -417,8 +418,7 @@ export function OrderApp() {
             납품일
           </span>
           {[
-            { label: "오늘", value: today },
-            { label: "내일", value: tomorrowSeoul() },
+            { label: "내일", value: earliestDeliveryDate },
             { label: "모레", value: addDays(today, 2) },
           ].map((chip) => (
             <button

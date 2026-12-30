@@ -75,6 +75,10 @@ export function isPastDeliveryDate(deliveryDate: string, now = new Date()): bool
   return deliveryDate < seoulNowParts(now).date;
 }
 
+export function isTooSoonPartnerDeliveryDate(deliveryDate: string, now = new Date()): boolean {
+  return deliveryDate <= seoulNowParts(now).date;
+}
+
 export function currentMonthSeoul(): string {
   return seoulNowParts().date.slice(0, 7);
 }
