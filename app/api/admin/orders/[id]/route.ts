@@ -1,5 +1,5 @@
 import { deleteCanceledOrder, getOrder, updateOrderStatus } from "@/lib/db";
-import { STATUS_AWAITING_DEPOSIT, STATUS_CANCELED } from "@/lib/deposit";
+import { STATUS_AWAITING_DEPOSIT, STATUS_CANCELED, STATUS_CONFIRMED } from "@/lib/deposit";
 import { assertSameOrigin, jsonError, jsonOk, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
 import { requireAdminSession } from "@/lib/session";
@@ -26,7 +26,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const updated = await updateOrderStatus(id, parsed.data.status);
   if (updated && parsed.data.status !== order.status) {
-    await notifyOrderEvent(parsed.data.status === STATUS_CANCELED ? "order_canceled" : "order_updated", updated);
+    const event =
+      parsed.data.status === STATUS_CANCELED
+        ? "order_canceled"
+        : parsed.data.status === STATUS_CONFIRMED
+          ? "order_confirmed"
+          : "order_status_changed";
+    await notifyOrderEvent(event, updated);
   }
   return jsonOk({ ok: true, order: updated });
 }

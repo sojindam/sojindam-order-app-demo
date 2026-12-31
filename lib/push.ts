@@ -103,7 +103,14 @@ function eventEnabled(
   settings: Awaited<ReturnType<typeof getNotificationSettings>>,
 ) {
   if (event === "order_created") return settings.onCreated;
-  if (event === "order_updated" || event === "deposit_reported") return settings.onUpdated;
+  if (
+    event === "order_updated" ||
+    event === "order_confirmed" ||
+    event === "order_status_changed" ||
+    event === "deposit_reported"
+  ) {
+    return settings.onUpdated;
+  }
   return settings.onCanceled;
 }
 

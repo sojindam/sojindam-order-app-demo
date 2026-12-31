@@ -8,6 +8,8 @@ import type { NotificationRecord } from "@/lib/types";
 const EVENT_LABEL: Record<NotificationRecord["event"], string> = {
   order_created: "새 발주",
   order_updated: "발주 수정",
+  order_confirmed: "입금 확인 완료",
+  order_status_changed: "상태 변경",
   order_canceled: "발주 취소",
   deposit_reported: "입금 확인 요청",
 };
@@ -106,6 +108,8 @@ export function AdminAlerts({
       source.addEventListener("ready", () => setLiveStatus("live"));
       source.addEventListener("order_created", handle as EventListener);
       source.addEventListener("order_updated", handle as EventListener);
+      source.addEventListener("order_confirmed", handle as EventListener);
+      source.addEventListener("order_status_changed", handle as EventListener);
       source.addEventListener("order_canceled", handle as EventListener);
       source.addEventListener("deposit_reported", handle as EventListener);
       source.onerror = () => {

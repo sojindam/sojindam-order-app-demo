@@ -105,7 +105,10 @@ function eventEnabled(
 ) {
   if (event === "test") return true;
   if (event === "order_created") return settings.onCreated;
-  if (event === "order_updated") return settings.onUpdated;
+  if (event === "order_canceled") return settings.onCanceled;
+  if (event === "order_updated" || event === "order_confirmed" || event === "order_status_changed") {
+    return settings.onUpdated;
+  }
   return settings.onCanceled;
 }
 
