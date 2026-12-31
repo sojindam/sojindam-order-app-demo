@@ -8,6 +8,8 @@ import { CakeThumb } from "@/components/cake-thumb";
 import { DepositStatusBadge } from "@/components/deposit-panel";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
+import { copyText } from "@/lib/clipboard";
+import { formatKakaoOrder, formatOwnerOrdersCopy } from "@/lib/kakao";
 import { compressMenuPhoto, parseKrwInput } from "@/lib/compress-image";
 import { isAwaitingDeposit } from "@/lib/deposit";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatKstDateTime, seoulNowParts, todaySeoul, tomorrowSeoul } from "@/lib/format";
@@ -250,16 +252,29 @@ export function AdminApp() {
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold">실시간 주문</h2>
-            <button
-              type="button"
-              aria-pressed={awaitingOnly}
-              onClick={() => setAwaitingOnly((value) => !value)}
-              className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
-                awaitingOnly ? "bg-[var(--color-espresso)] text-white" : "bg-white"
-              }`}
-            >
-              입금 대기 {awaitingDepositCount}건
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const text = formatOwnerOrdersCopy(visibleLiveOrders, date);
+                  const copied = text ? await copyText(text) : false;
+                  showToast(copied ? "복사했어요" : "복사하지 못했습니다.");
+                }}
+                className="min-h-11 rounded-full bg-white px-4 text-sm font-semibold"
+              >
+                전체 복사
+              </button>
+              <button
+                type="button"
+                aria-pressed={awaitingOnly}
+                onClick={() => setAwaitingOnly((value) => !value)}
+                className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
+                  awaitingOnly ? "bg-[var(--color-espresso)] text-white" : "bg-white"
+                }`}
+              >
+                입금 대기 {awaitingDepositCount}건
+              </button>
+            </div>
           </div>
           {!summary ? (
             <div className="skeleton h-32 rounded-[18px]" />
@@ -576,6 +591,7 @@ function OrderCard({
   onConfirmDeposit: (orderId: string) => Promise<void>;
   onDelete: (orderId: string) => Promise<void>;
 }) {
+  const showToast = useToast();
   const next = NEXT_STATUS[order.status];
   const [confirming, setConfirming] = useState(false);
   const [canceling, setCanceling] = useState(false);
@@ -621,6 +637,16 @@ function OrderCard({
         ))}
       </ul>
       <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={async () => {
+            const copied = await copyText(formatKakaoOrder(order, { includeDepositStatus: true }));
+            showToast(copied ? "복사했어요" : "복사하지 못했습니다.");
+          }}
+          className="min-h-11 rounded-2xl bg-[var(--color-espresso)] px-4 text-sm font-semibold text-white"
+        >
+          복사
+        </button>
         {awaiting ? (
           <button
             type="button"
