@@ -9,6 +9,8 @@ import type { NotificationRecord, OrderNotifyEvent, OrderNotifyPayload, OrderRec
 const EVENT_LABEL: Record<OrderNotifyEvent, string> = {
   order_created: "새 발주 접수",
   order_updated: "발주 수정",
+  order_confirmed: "발주 확정",
+  order_status_changed: "상태 변경",
   order_canceled: "발주 취소",
   deposit_reported: "입금 확인 요청",
 };
@@ -26,6 +28,7 @@ export function buildOrderNotifyPayload(
     | "vatAmount"
     | "grandTotal"
     | "note"
+    | "status"
     | "createdAt"
     | "items"
   >,
@@ -42,6 +45,7 @@ export function buildOrderNotifyPayload(
           itemSummary || "품목 없음",
           `케이크 ${order.cakePans}판 · 쿠키 ${order.cookieCount}개`,
           `합계 ${formatKRW(order.grandTotal)}`,
+          event === "order_confirmed" || event === "order_status_changed" ? `상태: ${order.status}` : "",
           order.note ? `요청사항: ${order.note}` : "",
         ]
           .filter(Boolean)
@@ -63,6 +67,7 @@ export function buildOrderNotifyPayload(
       unit: item.unit,
     })),
     memo: order.note,
+    status: order.status,
     created_at: order.createdAt,
     text,
   };
@@ -101,6 +106,7 @@ export function sampleTestPayload(): OrderNotifyPayload {
     vatAmount: 8700,
     grandTotal: 102700,
     note: "테스트 알림입니다.",
+    status: "접수됨",
     createdAt: new Date().toISOString(),
     items: [
       {

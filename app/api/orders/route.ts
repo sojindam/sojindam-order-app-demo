@@ -2,6 +2,7 @@ import { findOpenOrder, getDepositSettings, insertOrder, listPartnerOrders, repl
 import { isTooSoonPartnerDeliveryDate } from "@/lib/format";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
+import { orderContentsChanged } from "@/lib/order-change";
 import { resolveOrderItems } from "@/lib/orders";
 import { requirePartnerSession } from "@/lib/session";
 import { firstZodError, orderWriteSchema } from "@/lib/validations";
@@ -50,7 +51,11 @@ export async function POST(request: Request) {
     ? await replaceOrder(existing.id, payload)
     : await insertOrder({ partnerId: auth.partner.id, ...payload });
 
-  await notifyOrderEvent(existing ? "order_updated" : "order_created", order);
+  if (!existing) {
+    await notifyOrderEvent("order_created", order);
+  } else if (orderContentsChanged(existing, order)) {
+    await notifyOrderEvent("order_updated", order);
+  }
 
   return jsonOk({ ok: true, order, updated: Boolean(existing), deposit: await getDepositSettings() });
 }

@@ -135,7 +135,13 @@ export type MonthlySettlement = {
   itemTotals: SettlementItemRow[];
 };
 
-export type OrderNotifyEvent = "order_created" | "order_updated" | "order_canceled" | "deposit_reported";
+export type OrderNotifyEvent =
+  | "order_created"
+  | "order_updated"
+  | "order_confirmed"
+  | "order_status_changed"
+  | "order_canceled"
+  | "deposit_reported";
 
 export type NotificationRecord = {
   id: string;
@@ -180,6 +186,7 @@ export type OrderNotifyPayload = {
   grand_total: number;
   items: Array<{ name: string; quantity: number; unit: string }>;
   memo: string;
+  status: string;
   created_at: string;
   text: string;
 };

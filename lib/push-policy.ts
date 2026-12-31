@@ -77,7 +77,14 @@ export function normalizePushSubscription(
 }
 
 export function buildOrderPushPayload(input: {
-  event: "order_created" | "order_updated" | "order_canceled" | "deposit_reported" | "test";
+  event:
+    | "order_created"
+    | "order_updated"
+    | "order_confirmed"
+    | "order_status_changed"
+    | "order_canceled"
+    | "deposit_reported"
+    | "test";
   partnerName: string;
   deliveryDate: string;
   items: Array<{ name: string; quantity: number; unit: string }>;
@@ -101,7 +108,11 @@ export function buildOrderPushPayload(input: {
           ? `새 발주 · ${input.partnerName}`
           : input.event === "order_updated"
             ? `발주 수정 · ${input.partnerName}`
-            : `발주 취소 · ${input.partnerName}`;
+            : input.event === "order_confirmed"
+              ? `발주 확정 · ${input.partnerName}`
+              : input.event === "order_status_changed"
+                ? `상태 변경 · ${input.partnerName}`
+                : `발주 취소 · ${input.partnerName}`;
 
   const body =
     input.event === "test"

@@ -3,6 +3,7 @@ import { isPartnerEditable } from "@/lib/deposit";
 import { isTooSoonPartnerDeliveryDate } from "@/lib/format";
 import { assertSameOrigin, jsonError, jsonOk, rateLimitOrReject, readJson } from "@/lib/http";
 import { notifyOrderEvent } from "@/lib/notify";
+import { orderContentsChanged } from "@/lib/order-change";
 import { resolveOrderItems } from "@/lib/orders";
 import { requirePartnerSession } from "@/lib/session";
 import { firstZodError, orderWriteSchema } from "@/lib/validations";
@@ -59,7 +60,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     items: resolved.lines,
     depositDepositorName: parsed.data.depositorName ?? order.depositDepositorName,
   });
-  await notifyOrderEvent("order_updated", updated);
+  if (orderContentsChanged(order, updated)) {
+    await notifyOrderEvent("order_updated", updated);
+  }
   return jsonOk({ ok: true, order: updated });
 }
 
