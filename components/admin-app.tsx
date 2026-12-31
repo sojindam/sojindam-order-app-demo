@@ -10,6 +10,7 @@ import { useToast } from "@/components/toast";
 import { api } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
 import { formatKakaoOrder, formatOwnerOrdersCopy } from "@/lib/kakao";
+import { formatProductionSheetCopy } from "@/lib/production-copy";
 import { compressMenuPhoto, parseKrwInput } from "@/lib/compress-image";
 import { isAwaitingDeposit } from "@/lib/deposit";
 import { currentMonthSeoul, formatDeliveryDate, formatKRW, formatKstDateTime, seoulNowParts, todaySeoul, tomorrowSeoul } from "@/lib/format";
@@ -319,7 +320,19 @@ export function AdminApp() {
                 <Kpi label="최종 합계" value={formatKRW(summary.grandTotal)} />
               </div>
               <div className="card-surface p-4">
-                <h2 className="text-lg font-bold">제과실 생산 집계표</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-lg font-bold">제과실 생산 집계표</h2>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const copied = await copyText(formatProductionSheetCopy(summary));
+                      showToast(copied ? "복사했어요" : "복사하지 못했습니다.");
+                    }}
+                    className="min-h-11 rounded-full bg-white px-4 text-sm font-semibold"
+                  >
+                    복사
+                  </button>
+                </div>
                 <p className="mt-1 text-sm text-[var(--color-cocoa)]">케이크는 판, 쿠키는 개로 따로 집계합니다.</p>
                 {summary.production.length === 0 ? (
                   <p className="mt-3 text-sm text-[var(--color-cocoa)]">이 날짜에 생산할 품목이 없습니다.</p>
