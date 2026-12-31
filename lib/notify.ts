@@ -9,7 +9,7 @@ import type { NotificationRecord, OrderNotifyEvent, OrderNotifyPayload, OrderRec
 const EVENT_LABEL: Record<OrderNotifyEvent, string> = {
   order_created: "새 발주 접수",
   order_updated: "발주 수정",
-  order_confirmed: "발주 확정",
+  order_confirmed: "입금 확인 완료",
   order_status_changed: "상태 변경",
   order_canceled: "발주 취소",
   deposit_reported: "입금 확인 요청",

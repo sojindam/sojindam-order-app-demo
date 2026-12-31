@@ -109,7 +109,7 @@ export function buildOrderPushPayload(input: {
           : input.event === "order_updated"
             ? `발주 수정 · ${input.partnerName}`
             : input.event === "order_confirmed"
-              ? `발주 확정 · ${input.partnerName}`
+              ? `입금 확인 완료 · ${input.partnerName}`
               : input.event === "order_status_changed"
                 ? `상태 변경 · ${input.partnerName}`
                 : `발주 취소 · ${input.partnerName}`;
